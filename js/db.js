@@ -112,6 +112,8 @@ const DB = (() => {
       while (sets.length && (sets[sets.length - 1] === null || sets[sets.length - 1] === undefined)) sets.pop();
       o.sets = sets;
       if (e.rir !== null && e.rir !== undefined) o.rir = e.rir;
+      const desc = (e.descansos || []).filter((s) => s > 0);
+      if (desc.length) o.descansos = desc;
       if (e.molestias) o.molestias = e.molestias;
       if (e.nota) o.nota = e.nota;
       return '  ' + JSON.stringify(o);
@@ -121,17 +123,24 @@ const DB = (() => {
 
   async function exportCSV() {
     const all = await getAll();
-    const head = ['fecha', 'ejercicio', 'grupo', 'peso', 's1', 's2', 's3', 's4', 's5', 's6', 'rir', 'molestias', 'nota'];
+    const head = ['fecha', 'ejercicio', 'grupo', 'peso', 's1', 's2', 's3', 's4', 's5', 's6',
+      'rir', 'volumen', 'descanso_medio_seg', 'molestias', 'nota'];
     const esc = (v) => {
       const s = (v ?? '') + '';
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const rows = all.map((e) => [
-      e.fecha, e.ejercicio, e.grupo ?? '', e.peso,
-      e.sets?.[0] ?? '', e.sets?.[1] ?? '', e.sets?.[2] ?? '', e.sets?.[3] ?? '',
-      e.sets?.[4] ?? '', e.sets?.[5] ?? '',
-      e.rir ?? '', e.molestias ?? '', e.nota ?? '',
-    ].map(esc).join(','));
+    const rows = all.map((e) => {
+      const reps = (e.sets || []).reduce((a, s) => a + (s || 0), 0);
+      const vol = Math.round((+e.peso || 0) * reps) || '';
+      const d = (e.descansos || []).filter((s) => s > 0);
+      const dm = d.length ? Math.round(d.reduce((a, b) => a + b, 0) / d.length) : '';
+      return [
+        e.fecha, e.ejercicio, e.grupo ?? '', e.peso,
+        e.sets?.[0] ?? '', e.sets?.[1] ?? '', e.sets?.[2] ?? '', e.sets?.[3] ?? '',
+        e.sets?.[4] ?? '', e.sets?.[5] ?? '',
+        e.rir ?? '', vol, dm, e.molestias ?? '', e.nota ?? '',
+      ].map(esc).join(',');
+    });
     return [head.join(','), ...rows].join('\n');
   }
 

@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 
 // Ejercicios por grupo muscular. Bootstrapea el selector la primera vez;
 // cualquier ejercicio que registres pasa a mostrarse por uso reciente.
@@ -38,6 +38,8 @@ const state = {
   histGroup: null,       // filtro del historial por grupo muscular
   histExercise: null,    // filtro del historial por ejercicio (dentro del grupo)
   histSearch: '',        // búsqueda de texto en el historial
+  descansos: [],         // descanso real, en segundos, entre cada serie y la siguiente
+  detailVol: 'peso',     // qué dibuja la gráfica del detalle: 'peso' o 'volumen'
   editId: null,          // id de la serie que se está editando
   renameFor: null,       // ejercicio que se está renombrando/fusionando
   renameQuery: '',       // texto escrito en la pantalla de renombrar
@@ -82,6 +84,36 @@ function rirColorVar(r) {
   if (r <= 2) return 'var(--good)';
   if (r === 3) return 'var(--warn)';
   return 'var(--danger)';
+}
+
+/* ---- volumen y descansos ---- */
+
+// Volumen de un ejercicio: peso × repeticiones totales. Es el tonelaje movido.
+function volumenDe(e) {
+  const reps = (e.sets || []).reduce((a, s) => a + (s || 0), 0);
+  return Math.round((+e.peso || 0) * reps);
+}
+
+function seriesDe(e) {
+  return (e.sets || []).filter((s) => s !== null && s !== undefined && s !== '').length;
+}
+
+// Por encima de una tonelada se lee mejor en toneladas.
+function fmtVol(kg) {
+  if (!kg) return '—';
+  if (kg >= 1000) return (kg / 1000).toFixed(1).replace('.', ',') + ' t';
+  return kg.toLocaleString('es-ES') + ' kg';
+}
+
+function descansoMedio(e) {
+  const d = (e.descansos || []).filter((s) => s > 0);
+  if (!d.length) return null;
+  return Math.round(d.reduce((a, b) => a + b, 0) / d.length);
+}
+
+function mmss(seg) {
+  const s = Math.max(0, Math.round(seg));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
 function setsStr(sets) {
@@ -362,24 +394,31 @@ function buildHistList(all) {
 
   const sinFiltro = !state.histGroup && !state.histExercise && !state.histSearch.trim();
 
-  return groups.map((g) => `
+  return groups.map((g) => {
+    const vol = g.items.reduce((a, e) => a + volumenDe(e), 0);
+    const nSeries = g.items.reduce((a, e) => a + seriesDe(e), 0);
+    return `
     <section class="daygroup">
       <h2 class="daygroup__head">
         <span>${fmtDate(g.fecha, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
         ${sinFiltro ? `<button class="daygroup__del" data-action="delete-day" data-fecha="${esc(g.fecha)}" aria-label="Eliminar este día">✕</button>` : ''}
       </h2>
+      <p class="daygroup__stats num">${fmtVol(vol)} · ${nSeries} series · ${g.items.length} ejercicio${g.items.length === 1 ? '' : 's'}</p>
       ${g.items.map((e) => `
         <div class="entry" data-action="open-detail" data-ex="${esc(e.ejercicio)}">
           <div class="entry__main">
             <div class="entry__name">${esc(e.ejercicio)}</div>
-            <div class="entry__meta num"><b>${(+e.peso)} kg</b> · ${setsStr(e.sets) || '—'}</div>
+            <div class="entry__meta num"><b>${(+e.peso)} kg</b> · ${setsStr(e.sets) || '—'}${
+              volumenDe(e) ? ` <span class="entry__vol">${fmtVol(volumenDe(e))}</span>` : ''}${
+              descansoMedio(e) ? ` <span class="entry__desc">⏱ ${mmss(descansoMedio(e))}</span>` : ''}</div>
             ${e.molestias ? `<div class="entry__molestia">⚠ ${esc(e.molestias)}</div>` : ''}
           </div>
           ${e.rir !== null && e.rir !== undefined
             ? `<span class="entry__rir num" style="color:${rirColorVar(e.rir)}">RIR ${e.rir === 4 ? '4+' : e.rir}</span>`
             : ''}
         </div>`).join('')}
-    </section>`).join('');
+    </section>`;
+  }).join('');
 }
 
 // Barra de grupos del historial (solo grupos con series).
@@ -461,13 +500,30 @@ async function renderDetail(name) {
   if (!hist.length) { state.detail = null; return renderHistory(); }
 
   const asc = [...hist].reverse();
-  const spark = sparkline(asc.map((e) => +e.peso));
+  const verVol = state.detailVol === 'volumen';
+  const spark = sparkline(asc.map((e) => (verVol ? volumenDe(e) : +e.peso)));
+
+  // Resumen: volumen de la última sesión y variación respecto a la anterior
+  const volAhora = volumenDe(hist[0]);
+  const volAntes = hist[1] ? volumenDe(hist[1]) : null;
+  let delta = '';
+  if (volAntes && volAhora) {
+    const pct = Math.round(((volAhora - volAntes) / volAntes) * 100);
+    if (pct !== 0) {
+      const sube = pct > 0;
+      delta = `<span style="color:${sube ? 'var(--good)' : 'var(--danger)'}">${sube ? '▲' : '▼'} ${sube ? '+' : ''}${pct}%</span> vs. la anterior`;
+    } else {
+      delta = 'igual que la anterior';
+    }
+  }
 
   const sessions = hist.map((e) => `
     <div class="detail__session" data-action="edit-open" data-id="${esc(e.id)}" style="cursor:pointer">
       <span class="detail__date">${fmtDate(e.fecha)}</span>
       <span class="detail__stats num">${(+e.peso)} kg <small>· ${setsStr(e.sets) || '—'}${
-        e.rir !== null && e.rir !== undefined ? ` · RIR ${e.rir === 4 ? '4+' : e.rir}` : ''}</small><span class="detail__edit" aria-hidden="true">✎</span></span>
+        e.rir !== null && e.rir !== undefined ? ` · RIR ${e.rir === 4 ? '4+' : e.rir}` : ''}${
+        volumenDe(e) ? ` · ${fmtVol(volumenDe(e))}` : ''}${
+        descansoMedio(e) ? ` · ⏱ ${mmss(descansoMedio(e))}` : ''}</small><span class="detail__edit" aria-hidden="true">✎</span></span>
     </div>`).join('');
 
   return `
@@ -482,7 +538,12 @@ async function renderDetail(name) {
       <div class="groupbar" id="d-grupo">${[...GRUPO_NOMBRES, 'Otros'].map((g) =>
         `<button class="groupchip${grupoDe(name) === g ? ' is-active' : ''}" data-action="detail-group" data-group="${esc(g)}">${esc(g)}</button>`).join('')}</div>
     </div>
+    <div class="groupbar groupbar--sub">
+      <button class="groupchip${verVol ? '' : ' is-active'}" data-action="detail-metric" data-metric="peso">Peso</button>
+      <button class="groupchip${verVol ? ' is-active' : ''}" data-action="detail-metric" data-metric="volumen">Volumen</button>
+    </div>
     ${spark ? `<div class="detail__spark">${spark}</div>` : ''}
+    ${volAhora ? `<p class="detail__vol num">${fmtVol(volAhora)} la última sesión ${delta}</p>` : ''}
     <p class="section-label">${hist.length === 1 ? '1 sesión' : hist.length + ' sesiones'} · toca una para editar</p>
     ${sessions}
   `;
@@ -578,6 +639,7 @@ async function saveSet() {
     peso,
     sets,
     rir,
+    descansos: state.descansos.slice(0, 5),
     molestias,
     nota,
   };
@@ -716,6 +778,11 @@ function handleClick(e) {
 
     case 'detail-group':
       regroupExerciseNow(state.detail, el.dataset.group);
+      break;
+
+    case 'detail-metric':
+      state.detailVol = el.dataset.metric;
+      render();
       break;
 
     case 'delete-exercise':
@@ -986,14 +1053,41 @@ function focusNextSet(input) {
   const next = document.getElementById('f-s' + (parseInt(m[1], 10) + 1));
   if (next) next.focus();
 }
+/* ---- descanso real entre series ----
+   No guardamos la duración que marcaba el cronómetro, sino el tiempo que de
+   verdad pasó entre terminar una serie y apuntar la siguiente. Por debajo de
+   DESC_MIN no es un descanso: es que estabas rellenando el formulario de
+   golpe. Por encima de DESC_MAX ya no era la misma sesión.                  */
+const DESC_MIN = 20, DESC_MAX = 1800;
+let descDesde = null;   // momento en que empezó el descanso
+let descSerie = null;   // número de serie que lo inició (1..6)
+
+function marcarSerie(idx) {
+  if (descDesde !== null && descSerie !== null && idx > descSerie) {
+    const seg = Math.round((Date.now() - descDesde) / 1000);
+    if (seg >= DESC_MIN && seg <= DESC_MAX) state.descansos[descSerie - 1] = seg;
+  }
+  descSerie = idx;
+  descDesde = Date.now();
+}
+
+function resetDescansos() {
+  state.descansos = [];
+  descDesde = null;
+  descSerie = null;
+}
+
 // Auto-avanza a la siguiente serie: al instante con 2 cifras (10, 12…); con 1 cifra tras una breve pausa.
 // En el mismo momento arranca el descanso, que es cuando de verdad terminas la serie.
 function autoAdvance(input) {
   clearTimeout(autoAdvTimer);
+  const m = input.id.match(/^f-s(\d)$/);
+  const idx = m ? parseInt(m[1], 10) : null;
   const len = input.value.length;
-  if (len >= 2) { focusNextSet(input); startRest(); }
+  if (len >= 2) { focusNextSet(input); marcarSerie(idx); startRest(); }
   else if (len === 1) autoAdvTimer = setTimeout(() => {
     if (document.activeElement === input) focusNextSet(input);
+    marcarSerie(idx);
     startRest();
   }, 800);
 }
@@ -1282,6 +1376,7 @@ function loadDraft() {
 }
 function clearDraft() {
   state.draft = null;
+  resetDescansos();
   try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* sin localStorage */ }
 }
 
