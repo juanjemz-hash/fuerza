@@ -112,8 +112,9 @@ const DB = (() => {
       while (sets.length && (sets[sets.length - 1] === null || sets[sets.length - 1] === undefined)) sets.pop();
       o.sets = sets;
       if (e.rir !== null && e.rir !== undefined) o.rir = e.rir;
-      const desc = (e.descansos || []).filter((s) => s > 0);
-      if (desc.length) o.descansos = desc;
+      const desc = e.descansos || [];
+      if (desc.some((s) => s > 0)) o.descansos = desc;
+      if (e.durSeries && e.durSeries.length) o.durSeries = e.durSeries;
       if (e.molestias) o.molestias = e.molestias;
       if (e.nota) o.nota = e.nota;
       return '  ' + JSON.stringify(o);

@@ -15,6 +15,23 @@ Esquema por serie: **Ejercicio · Peso · S1–S4 · RIR · Molestias · Nota** 
 
 ---
 
+## Ejercicios sin peso
+
+Deja el peso vacío y se guarda como **peso corporal** (dominadas, fondos, core…). En su gráfica se ve la progresión en repeticiones totales.
+
+## Garmin (v20–v21)
+
+La pestaña **Estado** lee tus datos del Garmin a través de **intervals.icu** (que ya recibe todo de Garmin Connect):
+
+- **Estado del día**: sueño, VFC y FC en reposo comparados con tu media de 28 días. Regla de las tres señales: 0–1 → entrena normal · 2 → sin fallo (RIR 2+, sin series de carrera) · 3 → descanso.
+- **Tiempos de series y descansos**: al abrir la app, descarga el archivo de tus sesiones de Fuerza de los últimos 10 días y reparte cada serie del reloj entre los ejercicios que apuntaste. Avisa si el número de series no cuadra o si una serie dura demasiado (botón olvidado).
+- **Hora de inicio y fin** de cada sesión en el Historial (la del Garmin; si no hay, aproximada por las series guardadas).
+- **Copiar 15 días**: el estado diario en texto, para pegarlo en el chat con tu coach.
+
+La clave de intervals.icu se guarda solo en este iPhone (nunca en el repositorio). El cronómetro de descanso de la app se ha retirado: los tiempos los mide el reloj.
+
+---
+
 ## Probarla en el ordenador (30 segundos)
 
 Los service workers **no funcionan abriendo `index.html` directamente** (`file://`). Hay que servirla por HTTP. Desde la carpeta del proyecto:
@@ -66,6 +83,7 @@ fuerza-app/
 ├── css/styles.css          → diseño (tema oscuro cálido + latón)
 ├── js/db.js                → capa de datos IndexedDB + export/import
 ├── js/app.js               → vistas, lógica, sparkline
+├── js/garmin.js            → intervals.icu, lector FIT, estado del día, tiempos de series
 ├── sw.js                   → service worker (offline)
 ├── manifest.webmanifest    → metadatos PWA (icono, standalone)
 └── icons/                  → iconos (incl. maskable y apple-touch)
@@ -78,6 +96,5 @@ Sin dependencias, sin build. Es HTML/CSS/JS plano: se edita y se recarga.
 - Alertas de RIR (marcar ejercicios que arrastras a 3–4 cuando el objetivo es 1–2, como gemelos o zancadas).
 - Plantillas de sesión por día (Push / Pull / Legs / Upper) para prerellenar los ejercicios.
 - Peso por serie (ahora es un peso por ejercicio, como en tu esquema de Notion).
-- Descanso entre series con cronómetro.
 
 Cuando quieras cualquiera de estas, lo montamos sobre esta base.

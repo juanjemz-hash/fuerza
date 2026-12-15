@@ -1,12 +1,13 @@
 /* Service worker — "red primero": si hay conexión, siempre sirve la última versión;
    la caché es solo el respaldo para funcionar sin conexión (en el gym).
    Así las actualizaciones entran solas al reabrir con conexión. */
-const CACHE = 'fuerza-v19';
+const CACHE = 'fuerza-v21';
 const ASSETS = [
   './',
   './index.html',
   './css/styles.css',
   './js/db.js',
+  './js/garmin.js',
   './js/app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',

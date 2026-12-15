@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v21';
 
 // Ejercicios por grupo muscular. Bootstrapea el selector la primera vez;
 // cualquier ejercicio que registres pasa a mostrarse por uso reciente.
@@ -38,7 +38,9 @@ const state = {
   histGroup: null,       // filtro del historial por grupo muscular
   histExercise: null,    // filtro del historial por ejercicio (dentro del grupo)
   histSearch: '',        // búsqueda de texto en el historial
-  descansos: [],         // descanso real, en segundos, entre cada serie y la siguiente
+  estado: null,          // datos del día de intervals.icu (pestaña Estado)
+  estadoError: null,     // último error al conectar con intervals.icu
+  estadoCargando: false,
   detailVol: 'peso',     // qué dibuja la gráfica del detalle: 'peso' o 'volumen'
   editId: null,          // id de la serie que se está editando
   renameFor: null,       // ejercicio que se está renombrando/fusionando
@@ -103,6 +105,28 @@ function fmtVol(kg) {
   if (!kg) return '—';
   if (kg >= 1000) return (kg / 1000).toFixed(1).replace('.', ',') + ' t';
   return kg.toLocaleString('es-ES') + ' kg';
+}
+
+// Ejercicios sin carga (dominadas, fondos, core…): peso 0 = peso corporal.
+function pesoStr(p) { return +p > 0 ? `${+p} kg` : 'Peso corporal'; }
+
+function hhmm(ms) {
+  return new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+}
+
+// Hora de inicio y fin de la sesión de un día: la del Garmin si existe;
+// si no, aproximada por la primera y la última serie guardada.
+function horarioDia(fecha, items) {
+  const ses = (typeof Tiempos !== 'undefined') ? Tiempos.deFecha(fecha).filter((x) => x.inicio) : [];
+  if (ses.length) {
+    const ini = Math.min(...ses.map((x) => x.inicio));
+    const fin = Math.max(...ses.map((x) => x.fin || x.inicio));
+    return `${hhmm(ini)}–${hhmm(fin)}`;
+  }
+  const ts = items.map((e) => e.timestamp).filter(Boolean);
+  if (!ts.length) return '';
+  const ini = Math.min(...ts), fin = Math.max(...ts);
+  return ini === fin ? `~${hhmm(ini)}` : `~${hhmm(ini)}–${hhmm(fin)}`;
 }
 
 function descansoMedio(e) {
@@ -260,7 +284,8 @@ function groupPickerHTML(selected) {
 
 // Lee el formulario (lo comparten registrar y editar). Hasta 6 series.
 function readForm() {
-  const peso = parseFloat(document.getElementById('f-peso').value);
+  const pv = parseFloat(document.getElementById('f-peso').value);
+  const peso = isNaN(pv) || pv < 0 ? 0 : pv; // sin peso = peso corporal
   const sets = [1, 2, 3, 4, 5, 6].map((i) => {
     const el = document.getElementById('f-s' + i);
     if (!el) return null;
@@ -307,7 +332,7 @@ async function renderLog() {
           <span class="lastcard__date">${fmtDate(last.fecha)} · ${daysAgo(last.fecha)} ›</span>
         </div>
         <div class="lastcard__row">
-          <span class="lastcard__peso num">${(+last.peso)}<small>kg</small></span>
+          <span class="lastcard__peso num">${+last.peso > 0 ? `${+last.peso}<small>kg</small>` : '<small>Peso corporal</small>'}</span>
           <span class="lastcard__sets num">${setsStr(last.sets) || '—'}</span>
           ${last.rir !== null && last.rir !== undefined
             ? `<span class="lastcard__rir num" style="color:${rirColorVar(last.rir)}">RIR ${last.rir === 4 ? '4+' : last.rir}</span>`
@@ -336,11 +361,11 @@ async function renderLog() {
     </div>` : ''}
 
     <div class="field">
-      <div class="field__label"><span>Peso</span></div>
+      <div class="field__label"><span>Peso</span><span class="field__note">vacío = peso corporal</span></div>
       <div class="weight">
         <button class="weight__step" data-action="weight-step" data-delta="-2.5" aria-label="Bajar 2,5 kg">−</button>
         <input class="weight__input num" id="f-peso" type="number" inputmode="decimal" step="2.5"
-          value="${draft ? esc(draft.peso) : (last ? (+last.peso) : '')}" placeholder="0" aria-label="Peso en kg" />
+          value="${draft ? esc(draft.peso) : (last && +last.peso > 0 ? (+last.peso) : '')}" placeholder="–" aria-label="Peso en kg (vacío = peso corporal)" />
         <button class="weight__step" data-action="weight-step" data-delta="2.5" aria-label="Subir 2,5 kg">+</button>
       </div>
     </div>
@@ -403,12 +428,12 @@ function buildHistList(all) {
         <span>${fmtDate(g.fecha, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
         ${sinFiltro ? `<button class="daygroup__del" data-action="delete-day" data-fecha="${esc(g.fecha)}" aria-label="Eliminar este día">✕</button>` : ''}
       </h2>
-      <p class="daygroup__stats num">${fmtVol(vol)} · ${nSeries} series · ${g.items.length} ejercicio${g.items.length === 1 ? '' : 's'}</p>
+      <p class="daygroup__stats num">${horarioDia(g.fecha, g.items) ? horarioDia(g.fecha, g.items) + ' · ' : ''}${fmtVol(vol)} · ${nSeries} series · ${g.items.length} ejercicio${g.items.length === 1 ? '' : 's'}</p>
       ${g.items.map((e) => `
         <div class="entry" data-action="open-detail" data-ex="${esc(e.ejercicio)}">
           <div class="entry__main">
             <div class="entry__name">${esc(e.ejercicio)}</div>
-            <div class="entry__meta num"><b>${(+e.peso)} kg</b> · ${setsStr(e.sets) || '—'}${
+            <div class="entry__meta num"><b>${pesoStr(e.peso)}</b> · ${setsStr(e.sets) || '—'}${
               volumenDe(e) ? ` <span class="entry__vol">${fmtVol(volumenDe(e))}</span>` : ''}${
               descansoMedio(e) ? ` <span class="entry__desc">⏱ ${mmss(descansoMedio(e))}</span>` : ''}</div>
             ${e.molestias ? `<div class="entry__molestia">⚠ ${esc(e.molestias)}</div>` : ''}
@@ -492,7 +517,7 @@ async function renderHistory() {
     : '';
 
   return backupWarn + tools + search + filters + note + `<div id="hist-list">${buildHistList(all)}</div>` +
-    `<p class="version-tag">Fuerza ${APP_VERSION}${document.getElementById('timer') ? '' : ' · falta subir index.html'}</p>`;
+    `<p class="version-tag">Fuerza ${APP_VERSION}${typeof ICU !== 'undefined' ? '' : ' · falta subir js/garmin.js e index.html'}</p>`;
 }
 
 async function renderDetail(name) {
@@ -501,7 +526,10 @@ async function renderDetail(name) {
 
   const asc = [...hist].reverse();
   const verVol = state.detailVol === 'volumen';
-  const spark = sparkline(asc.map((e) => (verVol ? volumenDe(e) : +e.peso)));
+  // Ejercicio sin carga: la progresión se ve en repeticiones totales.
+  const sinPeso = hist.every((e) => !(+e.peso > 0));
+  const repsDe = (e) => (e.sets || []).reduce((a, x) => a + (x || 0), 0);
+  const spark = sparkline(asc.map((e) => (sinPeso ? repsDe(e) : verVol ? volumenDe(e) : +e.peso)));
 
   // Resumen: volumen de la última sesión y variación respecto a la anterior
   const volAhora = volumenDe(hist[0]);
@@ -520,7 +548,7 @@ async function renderDetail(name) {
   const sessions = hist.map((e) => `
     <div class="detail__session" data-action="edit-open" data-id="${esc(e.id)}" style="cursor:pointer">
       <span class="detail__date">${fmtDate(e.fecha)}</span>
-      <span class="detail__stats num">${(+e.peso)} kg <small>· ${setsStr(e.sets) || '—'}${
+      <span class="detail__stats num">${pesoStr(e.peso)} <small>· ${setsStr(e.sets) || '—'}${
         e.rir !== null && e.rir !== undefined ? ` · RIR ${e.rir === 4 ? '4+' : e.rir}` : ''}${
         volumenDe(e) ? ` · ${fmtVol(volumenDe(e))}` : ''}${
         descansoMedio(e) ? ` · ⏱ ${mmss(descansoMedio(e))}` : ''}</small><span class="detail__edit" aria-hidden="true">✎</span></span>
@@ -538,10 +566,10 @@ async function renderDetail(name) {
       <div class="groupbar" id="d-grupo">${[...GRUPO_NOMBRES, 'Otros'].map((g) =>
         `<button class="groupchip${grupoDe(name) === g ? ' is-active' : ''}" data-action="detail-group" data-group="${esc(g)}">${esc(g)}</button>`).join('')}</div>
     </div>
-    <div class="groupbar groupbar--sub">
+    ${sinPeso ? '<p class="section-label">Repeticiones totales por sesión</p>' : `<div class="groupbar groupbar--sub">
       <button class="groupchip${verVol ? '' : ' is-active'}" data-action="detail-metric" data-metric="peso">Peso</button>
       <button class="groupchip${verVol ? ' is-active' : ''}" data-action="detail-metric" data-metric="volumen">Volumen</button>
-    </div>
+    </div>`}
     ${spark ? `<div class="detail__spark">${spark}</div>` : ''}
     ${volAhora ? `<p class="detail__vol num">${fmtVol(volAhora)} la última sesión ${delta}</p>` : ''}
     <p class="section-label">${hist.length === 1 ? '1 sesión' : hist.length + ' sesiones'} · toca una para editar</p>
@@ -569,11 +597,11 @@ async function renderEdit(id) {
     </div>
 
     <div class="field">
-      <div class="field__label"><span>Peso</span></div>
+      <div class="field__label"><span>Peso</span><span class="field__note">vacío = peso corporal</span></div>
       <div class="weight">
         <button class="weight__step" data-action="weight-step" data-delta="-2.5" aria-label="Bajar 2,5 kg">−</button>
         <input class="weight__input num" id="f-peso" type="number" inputmode="decimal" step="2.5"
-          value="${(+entry.peso)}" placeholder="0" aria-label="Peso en kg" />
+          value="${+entry.peso > 0 ? (+entry.peso) : ''}" placeholder="–" aria-label="Peso en kg (vacío = peso corporal)" />
         <button class="weight__step" data-action="weight-step" data-delta="2.5" aria-label="Subir 2,5 kg">+</button>
       </div>
     </div>
@@ -610,9 +638,187 @@ async function renderEdit(id) {
 async function render() {
   const view = document.getElementById('view');
   if (state.tab === 'log') view.innerHTML = await renderLog();
+  else if (state.tab === 'estado') view.innerHTML = renderEstado();
   else if (state.editId) view.innerHTML = await renderEdit(state.editId);
   else if (state.renameFor) view.innerHTML = renderRename();
   else view.innerHTML = state.detail ? await renderDetail(state.detail) : await renderHistory();
+}
+
+/* ------------------------- estado (Garmin) ------------------------ */
+
+const VEREDICTOS = {
+  'normal': ['Entrena según el plan', 'Ninguna señal de fatiga que cambie el entreno de hoy.'],
+  'sin-fallo': ['Entrena, pero sin fallo', 'RIR 2 o más en todos los ejercicios. Nada de series de carrera: como mucho, rodaje suave.'],
+  'descanso': ['Hoy toca descanso', 'Las tres señales apuntan a fatiga. Descanso o movilidad suave.'],
+};
+
+function textoError(err) {
+  const e = String(err || '');
+  if (e === 'clave') return 'La clave no es válida. Genera otra en intervals.icu y vuelve a pegarla.';
+  if (e === 'red') return 'No se pudo conectar con intervals.icu. Revisa la conexión y pulsa Actualizar.';
+  if (e.startsWith('http-')) return `intervals.icu respondió con un error (${e.slice(5)}). Prueba de nuevo en un rato.`;
+  if (e.startsWith('tiempos:')) return 'Estado al día, pero no se pudieron leer los tiempos de la última sesión de fuerza.';
+  return 'Algo falló al leer los datos del Garmin.';
+}
+
+function mmssCorto(seg) { return seg == null ? '—' : mmss(seg); }
+
+function renderEstado() {
+  if (typeof ICU === 'undefined') {
+    return `<div class="backup-warn">⚠️ Falta subir <b>js/garmin.js</b> e <b>index.html</b> de la v20.</div>`;
+  }
+  if (!ICU.key()) {
+    return `
+      <p class="section-label">Estado del día</p>
+      <h1 class="log__title">Conecta tu Garmin</h1>
+      <p class="backup-note">La app lee tu <b>sueño, VFC y FC en reposo</b>, y los <b>tiempos de cada serie y descanso</b>, desde intervals.icu, que ya recibe los datos de Garmin Connect.</p>
+      <ol class="estado__pasos">
+        <li>En intervals.icu: <b>Settings → Developer Settings</b>.</li>
+        <li>Genera la <b>API key</b> y cópiala.</li>
+        <li>Pégala aquí. Solo se guarda en este iPhone.</li>
+      </ol>
+      <div class="field">
+        <input class="picker__search" id="f-icu-key" type="password" autocomplete="off" placeholder="Clave de API de intervals.icu" />
+      </div>
+      <button class="btn-primary" data-action="icu-save-key">Conectar</button>`;
+  }
+
+  const err = state.estadoError ? `<div class="backup-warn">⚠️ ${esc(textoError(state.estadoError))}</div>` : '';
+  const botones = `
+    <div class="history__tools">
+      <button class="btn-ghost btn-ghost--primary" data-action="icu-refresh">${state.estadoCargando ? 'Actualizando…' : 'Actualizar'}</button>
+      <button class="btn-ghost" data-action="icu-copy">Copiar 15 días</button>
+    </div>`;
+
+  if (!state.estado) {
+    return err + `<p class="section-label">Estado del día</p>
+      <div class="lastcard lastcard--empty">${state.estadoCargando ? 'Cargando datos del Garmin…' : 'Sin datos todavía. Pulsa Actualizar.'}</div>` + botones;
+  }
+
+  const hoy = todayISO();
+  const lista = state.estado.lista || [];
+  const ev = Estado.evaluar(lista, hoy);
+  const w = ev.w;
+
+  let titulo, texto, clase;
+  if (ev.sinSincronizar) {
+    titulo = 'Sin datos de esta noche';
+    texto = 'Abre Garmin Connect para que sincronice el reloj y vuelve aquí.';
+    clase = 'pendiente';
+  } else {
+    [titulo, texto] = VEREDICTOS[ev.veredicto];
+    clase = ev.veredicto;
+  }
+
+  const senales = ev.senales.length
+    ? `<ul class="estado__senales">${ev.senales.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+
+  const marca = (cond) => (cond ? ' estado__dato--mal' : '');
+  const vfcMal = w.hrv && ev.refVfc && w.hrv < ev.refVfc.media - ev.refVfc.desv;
+  const fcMal = w.restingHR && ev.refFc && w.restingHR >= ev.refFc.media + 5;
+  const suenoMal = !ev.sinSincronizar && !(w.sleepSecs >= 6 * 3600);
+
+  const datos = `
+    <div class="estado__datos">
+      <div class="estado__dato${marca(suenoMal)}">
+        <span class="estado__etq">Sueño</span>
+        <span class="estado__num num">${w.sleepSecs ? Estado.horas(w.sleepSecs) : '—'}</span>
+        <span class="estado__ref">${w.sleepScore ? 'puntuación ' + w.sleepScore : '&nbsp;'}</span>
+      </div>
+      <div class="estado__dato${marca(vfcMal)}">
+        <span class="estado__etq">VFC</span>
+        <span class="estado__num num">${w.hrv ? Math.round(w.hrv) + '<small> ms</small>' : '—'}</span>
+        <span class="estado__ref">${ev.refVfc ? 'media ' + Math.round(ev.refVfc.media) : 'calibrando'}</span>
+      </div>
+      <div class="estado__dato${marca(fcMal)}">
+        <span class="estado__etq">FC reposo</span>
+        <span class="estado__num num">${w.restingHR || '—'}</span>
+        <span class="estado__ref">${ev.refFc ? 'media ' + Math.round(ev.refFc.media) : 'calibrando'}</span>
+      </div>
+    </div>`;
+
+  const desde = Estado.restarDias(hoy, 27);
+  const serieVfc = lista.filter((x) => x.id >= desde && x.hrv > 0).sort((a, b) => (a.id < b.id ? -1 : 1)).map((x) => x.hrv);
+  const spark = serieVfc.length >= 2
+    ? `<p class="section-label">VFC · últimos 28 días</p><div class="detail__spark">${sparkline(serieVfc)}</div>` : '';
+
+  const s = Tiempos.ultima();
+  let sesion = '';
+  if (s) {
+    const ejs = s.ejercicios.map((e) => `
+      <div class="entry">
+        <div class="entry__main">
+          <div class="entry__name">${esc(e.nombre)}</div>
+          <div class="entry__meta num">Series ${e.durSeries.length ? e.durSeries.map(mmssCorto).join(' · ') : '—'}</div>
+          <div class="entry__meta num">Descansos ${e.descansos.length ? e.descansos.map(mmssCorto).join(' · ') : '—'}</div>
+          ${e.avisos.map((a) => `<div class="entry__molestia">⚠ ${esc(a)}</div>`).join('')}
+        </div>
+      </div>`).join('');
+    sesion = `
+      <p class="section-label">Última sesión de fuerza · ${fmtDate(s.fecha)}</p>
+      <p class="daygroup__stats num">${s.inicio ? hhmm(s.inicio) + (s.fin ? '–' + hhmm(s.fin) : '') + ' · ' : ''}${s.dur ? Math.round(s.dur / 60) + ' min' : ''}${s.fcMedia ? ' · FC media ' + Math.round(s.fcMedia) : ''}${s.rpe ? ' · RPE ' + s.rpe : ''} · ${s.seriesGarmin} series en el reloj / ${s.seriesApuntadas} apuntadas</p>
+      ${ejs}
+      <button class="btn-ghost estado__reimportar" data-action="icu-refresh" data-forzar="${esc(s.id)}">Volver a leer esta sesión</button>`;
+  }
+
+  const hace = state.estado.actualizado
+    ? new Date(state.estado.actualizado).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
+
+  return err + `
+    <p class="section-label">Estado del día${hace ? ' · actualizado ' + hace : ''}</p>
+    <div class="estado__veredicto estado__veredicto--${clase}">
+      <div class="estado__titulo">${esc(titulo)}</div>
+      <div class="estado__texto">${esc(texto)}</div>
+      ${senales}
+    </div>
+    ${ev.calibrando && !ev.sinSincronizar ? '<p class="backup-note">Calibrando: hacen falta 7 días de datos para compararte contigo mismo.</p>' : ''}
+    ${datos}
+    ${botones}
+    ${spark}
+    ${sesion}
+    <button class="estado__clave" data-action="icu-change-key">Cambiar clave de intervals.icu</button>`;
+}
+
+async function cargarEstado({ forzar = null } = {}) {
+  if (typeof ICU === 'undefined' || !ICU.key()) { if (state.tab === 'estado') render(); return; }
+  if (state.estadoCargando) return;
+  state.estadoCargando = true;
+  if (!state.estado) {
+    const c = Estado.leerCache();
+    if (c) state.estado = { lista: c.lista, actualizado: c.en };
+  }
+  if (state.tab === 'estado') render();
+  const hoy = todayISO();
+  try {
+    const lista = await Estado.descargar(hoy);
+    state.estado = { lista, actualizado: Date.now() };
+    state.estadoError = null;
+    try {
+      const n = await Tiempos.sincronizar(hoy, { forzar });
+      if (n) toast(n === 1 ? 'Tiempos de la sesión añadidos ✓' : `Tiempos de ${n} sesiones añadidos ✓`);
+    } catch (e) {
+      console.error(e);
+      state.estadoError = 'tiempos:' + e.message;
+    }
+  } catch (e) {
+    console.error(e);
+    state.estadoError = e.message;
+  }
+  state.estadoCargando = false;
+  if (state.tab === 'estado') render();
+}
+
+async function copiarEstado() {
+  const lista = state.estado && state.estado.lista;
+  if (!lista || !lista.length) { toast('Aún no hay datos que copiar'); return; }
+  const texto = Estado.textoCopia(lista, todayISO(), 15);
+  try {
+    await navigator.clipboard.writeText(texto);
+    toast('Estado de 15 días copiado ✓');
+  } catch (e) {
+    download(`estado-${todayISO()}.txt`, texto, 'text/plain');
+    toast('Copia no disponible — descargado');
+  }
 }
 
 /* --------------------------- interactions ------------------------ */
@@ -625,8 +831,8 @@ async function saveSet() {
   const grupo = grupoEl ? grupoEl.dataset.group : grupoDe(name);
 
   if (!name) { toast('Ponle nombre al ejercicio'); return; }
-  if (isNaN(peso) || peso <= 0 || sets.every((s) => s === null)) {
-    toast('Añade peso y al menos la serie 1');
+  if (sets.every((s) => s === null)) {
+    toast('Añade al menos la serie 1');
     return;
   }
 
@@ -639,7 +845,7 @@ async function saveSet() {
     peso,
     sets,
     rir,
-    descansos: state.descansos.slice(0, 5),
+    descansos: [],      // los rellena el Garmin al sincronizar
     molestias,
     nota,
   };
@@ -821,6 +1027,31 @@ function handleClick(e) {
     case 'import-open':
       document.getElementById('import-input').click();
       break;
+
+    case 'icu-save-key': {
+      const input = document.getElementById('f-icu-key');
+      const k = input ? input.value.trim() : '';
+      if (!k) { toast('Pega la clave de intervals.icu'); break; }
+      ICU.setKey(k);
+      state.estadoError = null;
+      cargarEstado();
+      break;
+    }
+
+    case 'icu-change-key':
+      if (!window.confirm('¿Borrar la clave de intervals.icu de este iPhone?')) break;
+      ICU.setKey('');
+      state.estado = null;
+      render();
+      break;
+
+    case 'icu-refresh':
+      cargarEstado({ forzar: el.dataset.forzar || null });
+      break;
+
+    case 'icu-copy':
+      copiarEstado();
+      break;
   }
 }
 
@@ -834,8 +1065,8 @@ async function saveEdit(id) {
   const grupo = grupoEl ? grupoEl.dataset.group : entry.grupo;
 
   if (!ejercicio) { toast('Ponle nombre al ejercicio'); return; }
-  if (isNaN(peso) || peso <= 0 || sets.every((s) => s === null)) {
-    toast('Añade peso y al menos la serie 1');
+  if (sets.every((s) => s === null)) {
+    toast('Añade al menos la serie 1');
     return;
   }
 
@@ -1053,223 +1284,15 @@ function focusNextSet(input) {
   const next = document.getElementById('f-s' + (parseInt(m[1], 10) + 1));
   if (next) next.focus();
 }
-/* ---- descanso real entre series ----
-   No guardamos la duración que marcaba el cronómetro, sino el tiempo que de
-   verdad pasó entre terminar una serie y apuntar la siguiente. Por debajo de
-   DESC_MIN no es un descanso: es que estabas rellenando el formulario de
-   golpe. Por encima de DESC_MAX ya no era la misma sesión.                  */
-const DESC_MIN = 20, DESC_MAX = 1800;
-let descDesde = null;   // momento en que empezó el descanso
-let descSerie = null;   // número de serie que lo inició (1..6)
-
-function marcarSerie(idx) {
-  if (descDesde !== null && descSerie !== null && idx > descSerie) {
-    const seg = Math.round((Date.now() - descDesde) / 1000);
-    if (seg >= DESC_MIN && seg <= DESC_MAX) state.descansos[descSerie - 1] = seg;
-  }
-  descSerie = idx;
-  descDesde = Date.now();
-}
-
-function resetDescansos() {
-  state.descansos = [];
-  descDesde = null;
-  descSerie = null;
-}
-
 // Auto-avanza a la siguiente serie: al instante con 2 cifras (10, 12…); con 1 cifra tras una breve pausa.
-// En el mismo momento arranca el descanso, que es cuando de verdad terminas la serie.
+// (Los tiempos de serie y descanso ya no los mide la app: llegan del Garmin.)
 function autoAdvance(input) {
   clearTimeout(autoAdvTimer);
-  const m = input.id.match(/^f-s(\d)$/);
-  const idx = m ? parseInt(m[1], 10) : null;
   const len = input.value.length;
-  if (len >= 2) { focusNextSet(input); marcarSerie(idx); startRest(); }
+  if (len >= 2) focusNextSet(input);
   else if (len === 1) autoAdvTimer = setTimeout(() => {
     if (document.activeElement === input) focusNextSet(input);
-    marcarSerie(idx);
-    startRest();
   }, 800);
-}
-
-/* ---------------------- descanso entre series ---------------------- */
-
-const REST_KEY = 'fuerza_rest';
-const rest = { endsAt: 0, left: 0, paused: false, tick: null, duracion: 120 };
-
-function restDuracion() {
-  try {
-    const v = parseInt(localStorage.getItem(REST_KEY), 10);
-    if (v >= 15 && v <= 600) return v;
-  } catch (e) { /* sin localStorage */ }
-  return 120;
-}
-
-function fmtReloj(seg) {
-  const s = Math.max(0, Math.round(seg));
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-}
-
-function pintarRest() {
-  const caja = document.getElementById('timer');
-  const txt = document.getElementById('timer-time');
-  const fill = document.getElementById('timer-fill');
-  if (!caja || !txt || !fill) return;
-  const restante = rest.paused ? rest.left : (rest.endsAt - Date.now()) / 1000;
-  const hecho = restante <= 0;
-  txt.textContent = hecho ? '¡Vamos!' : fmtReloj(restante);
-  fill.style.width = hecho ? '0%' : Math.min(100, (restante / rest.duracion) * 100) + '%';
-  caja.classList.toggle('is-done', hecho);
-  caja.classList.toggle('is-paused', rest.paused && !hecho);
-  if (hecho && rest.tick) { clearInterval(rest.tick); rest.tick = null; avisoRest(); mantenerPantalla(false); }
-}
-
-/* --- cómo avisa al terminar el descanso: silencioso por defecto --- */
-
-const AVISO_KEY = 'fuerza_aviso';
-function avisoModo() {
-  try { return localStorage.getItem(AVISO_KEY) === 'sonido' ? 'sonido' : 'silencio'; }
-  catch (e) { return 'silencio'; }
-}
-function setAvisoModo(m) {
-  try { localStorage.setItem(AVISO_KEY, m); } catch (e) { /* sin localStorage */ }
-}
-function puedeNotificar() {
-  return typeof Notification !== 'undefined' && Notification.permission === 'granted';
-}
-
-function pitido() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
-    osc.start(); osc.stop(ctx.currentTime + 0.5);
-    setTimeout(() => ctx.close().catch(() => {}), 900);
-  } catch (e) { /* sin audio */ }
-}
-
-function avisoRest() {
-  // Notificación silenciosa (iOS 16.4+, solo con la app en la pantalla de inicio)
-  if (puedeNotificar() && navigator.serviceWorker) {
-    navigator.serviceWorker.ready.then((reg) => {
-      reg.showNotification('Descanso terminado', {
-        body: state.selectedExercise ? 'Siguiente serie · ' + state.selectedExercise : 'A por la siguiente serie',
-        icon: './icons/icon-192.png',
-        badge: './icons/icon-192.png',
-        tag: 'fuerza-descanso',   // sustituye el aviso anterior, no los acumula
-        silent: true,
-        renotify: false,
-      });
-    }).catch(() => { /* sin service worker */ });
-  }
-  if (avisoModo() === 'sonido') pitido();
-  // En iPhone no hay vibración desde web; en Android sí.
-  if (navigator.vibrate) { try { navigator.vibrate([120, 60, 120]); } catch (e) { /* ignora */ } }
-}
-
-async function pedirPermisoAviso() {
-  if (typeof Notification === 'undefined') { toast('Tu navegador no admite avisos'); return; }
-  try {
-    const r = await Notification.requestPermission();
-    if (r === 'granted') toast('Avisos activados ✓');
-    else toast('Avisos no permitidos');
-  } catch (e) { toast('No se pudo activar'); }
-  pintarAvisoBtn();
-}
-
-// Mantiene la pantalla encendida mientras descansas, para no perderte el aviso.
-let wakeLock = null;
-async function mantenerPantalla(on) {
-  try {
-    if (on) {
-      if (!wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
-    } else if (wakeLock) {
-      await wakeLock.release();
-      wakeLock = null;
-    }
-  } catch (e) { wakeLock = null; /* no soportado o denegado */ }
-}
-
-function pintarAvisoBtn() {
-  const btn = document.getElementById('timer-aviso');
-  if (!btn) return;
-  const sinPermiso = typeof Notification !== 'undefined' && Notification.permission === 'default';
-  if (sinPermiso) {
-    btn.textContent = 'Activar aviso';
-    btn.classList.add('timer__aviso--pedir');
-  } else {
-    btn.textContent = avisoModo() === 'sonido' ? '🔔' : '🔕';
-    btn.classList.remove('timer__aviso--pedir');
-  }
-}
-
-function startRest(segundos) {
-  if (!(state.tab === 'log' && state.selectedExercise)) return; // solo al registrar
-  if (!document.getElementById('timer')) return;               // index.html antiguo
-  rest.duracion = segundos || restDuracion();
-  rest.endsAt = Date.now() + rest.duracion * 1000;
-  rest.paused = false;
-  const caja = document.getElementById('timer');
-  if (caja) caja.hidden = false;
-  document.body.classList.add('has-timer');
-  if (rest.tick) clearInterval(rest.tick);
-  rest.tick = setInterval(pintarRest, 250);
-  mantenerPantalla(true);
-  pintarAvisoBtn();
-  pintarRest();
-}
-
-function cerrarRest() {
-  if (rest.tick) { clearInterval(rest.tick); rest.tick = null; }
-  rest.paused = false;
-  mantenerPantalla(false);
-  const caja = document.getElementById('timer');
-  if (caja) { caja.hidden = true; caja.classList.remove('is-done', 'is-paused'); }
-  document.body.classList.remove('has-timer');
-}
-
-function handleTimer(e) {
-  const el = e.target.closest('[data-timer]');
-  if (!el) return;
-  const acc = el.dataset.timer;
-
-  if (acc === 'cerrar') { cerrarRest(); return; }
-
-  if (acc === 'aviso') {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      pedirPermisoAviso();           // el toque es el gesto que iOS exige
-    } else {
-      setAvisoModo(avisoModo() === 'sonido' ? 'silencio' : 'sonido');
-      toast(avisoModo() === 'sonido' ? 'Aviso con sonido' : 'Aviso silencioso');
-      pintarAvisoBtn();
-    }
-    return;
-  }
-
-  if (acc === 'toggle') {
-    if (rest.paused) { rest.endsAt = Date.now() + rest.left * 1000; rest.paused = false; rest.tick = rest.tick || setInterval(pintarRest, 250); }
-    else { rest.left = Math.max(0, (rest.endsAt - Date.now()) / 1000); rest.paused = true; }
-    pintarRest();
-    return;
-  }
-
-  // −15 / +15: ajusta este descanso y recuerda la duración para los siguientes
-  const delta = (acc === 'mas' ? 15 : -15);
-  if (rest.paused) rest.left = Math.max(0, rest.left + delta);
-  else rest.endsAt = Math.max(Date.now(), rest.endsAt + delta * 1000);
-  rest.duracion = Math.min(600, Math.max(15, rest.duracion + delta));
-  try { localStorage.setItem(REST_KEY, String(rest.duracion)); } catch (err) { /* sin localStorage */ }
-  if (!rest.tick) rest.tick = setInterval(pintarRest, 250);
-  const caja = document.getElementById('timer');
-  if (caja) caja.classList.remove('is-done');
-  pintarRest();
 }
 
 let draftTimer;
@@ -1376,7 +1399,6 @@ function loadDraft() {
 }
 function clearDraft() {
   state.draft = null;
-  resetDescansos();
   try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* sin localStorage */ }
 }
 
@@ -1403,6 +1425,7 @@ function switchTab(tab) {
   document.querySelectorAll('.tabbar__btn').forEach((b) =>
     b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'));
   render();
+  if (tab === 'estado') cargarEstado();
 }
 
 /* ------------------------------- init ---------------------------- */
@@ -1419,19 +1442,12 @@ function init() {
   view.addEventListener('input', handleInput);
   document.getElementById('import-input').addEventListener('change', handleImportFile);
 
-  // Si el index.html fuera de una versión anterior, el cronómetro no existe:
-  // la app sigue funcionando igual, solo sin descanso.
-  const cajaTimer = document.getElementById('timer');
-  if (cajaTimer) cajaTimer.addEventListener('click', handleTimer);
 
   // Guarda el borrador si iOS cierra o manda la app a segundo plano.
   window.addEventListener('pagehide', captureDraft);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') captureDraft();
-    else {
-      pintarRest(); // al volver, la cuenta se recalcula sola por la hora de fin
-      if (rest.tick) mantenerPantalla(true); // iOS suelta el bloqueo al salir; se repide
-    }
+    else if (state.tab === 'estado') cargarEstado(); // al volver a la app, datos frescos
   });
 
   // Si quedó una serie a medio registrar, la recupera tal cual.
@@ -1443,6 +1459,9 @@ function init() {
   }
 
   render();
+
+  // Con la clave puesta, al abrir la app trae los datos del día y los tiempos de la última sesión.
+  if (typeof ICU !== 'undefined' && ICU.key()) setTimeout(cargarEstado, 400);
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

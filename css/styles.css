@@ -435,3 +435,41 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
 }
 
 .version-tag { text-align: center; color: var(--muted); opacity: 0.5; font-size: 11px; margin-top: 26px; }
+
+
+/* ---------- Estado (Garmin vía intervals.icu) ---------- */
+.estado__veredicto {
+  border-radius: var(--r-lg);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+}
+.estado__veredicto--normal { border-color: var(--good); }
+.estado__veredicto--sin-fallo { border-color: var(--warn); background: var(--gold-soft); }
+.estado__veredicto--descanso { border-color: var(--danger); background: rgba(216, 115, 79, 0.12); }
+.estado__veredicto--pendiente { border-style: dashed; }
+.estado__titulo { font-size: 21px; font-weight: 800; margin-bottom: 4px; }
+.estado__veredicto--normal .estado__titulo { color: var(--good); }
+.estado__veredicto--sin-fallo .estado__titulo { color: var(--warn); }
+.estado__veredicto--descanso .estado__titulo { color: var(--danger); }
+.estado__texto { font-size: 14px; color: var(--paper); line-height: 1.45; }
+.estado__senales { margin: 10px 0 0 18px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.estado__datos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.estado__dato {
+  display: flex; flex-direction: column; gap: 3px;
+  background: var(--ink-2); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 10px 10px 9px;
+}
+.estado__dato--mal { border-color: var(--danger); }
+.estado__dato--mal .estado__num { color: var(--danger); }
+.estado__etq { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+.estado__num { font-size: 20px; font-weight: 800; }
+.estado__num small { font-size: 12px; font-weight: 600; color: var(--muted); }
+.estado__ref { font-size: 11px; color: var(--gold-dim); }
+.estado__pasos { margin: 0 0 16px 20px; font-size: 14px; line-height: 1.7; color: var(--paper); }
+.estado__reimportar { width: 100%; margin-top: 6px; }
+.estado__clave {
+  display: block; margin: 26px auto 0; background: none; border: 0;
+  color: var(--muted); font-size: 12px; text-decoration: underline; font-family: inherit;
+}
