@@ -236,7 +236,7 @@ const Estado = (() => {
 
 /* ===================== Tiempos de series desde Garmin ===================== */
 const Tiempos = (() => {
-  const HECHAS = 'fuerza_garmin_hechas';   // id de actividad → resumen
+  const HECHAS = 'fuerza_garmin_hechas2'; // v23: se vuelven a leer las sesiones con el filtro de dobles pulsaciones   // id de actividad → resumen
   const DESC_MAX = 1800;
 
   function leerHechas() { try { return JSON.parse(localStorage.getItem(HECHAS)) || {}; } catch (e) { return {}; } }
@@ -251,10 +251,12 @@ const Tiempos = (() => {
   }
 
   // Convierte la secuencia del FIT en series activas con el descanso que las sigue.
+  // Una "serie" de menos de 10 s es una doble pulsación por error: se suma al descanso.
+  const SERIE_MIN = 10;
   function activas(secuencia) {
     const out = [];
     for (const s of secuencia) {
-      if (s.tipo === 'serie') out.push({ dur: s.dur, inicio: s.inicio, descanso: 0 });
+      if (s.tipo === 'serie' && s.dur >= SERIE_MIN) out.push({ dur: s.dur, inicio: s.inicio, descanso: 0 });
       else if (out.length) out[out.length - 1].descanso += s.dur;
     }
     return out;

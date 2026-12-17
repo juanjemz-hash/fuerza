@@ -115,7 +115,7 @@ const Nube = (() => {
           let leidoEn = null;
           try { const c = Estado.leerCache(); wellness = (c && c.lista) || []; leidoEn = c && c.en; } catch (e) { /* */ }
           let sesiones = {};
-          try { sesiones = JSON.parse(localStorage.getItem('fuerza_garmin_hechas')) || {}; } catch (e) { /* */ }
+          try { sesiones = JSON.parse(localStorage.getItem('fuerza_garmin_hechas2')) || {}; } catch (e) { /* */ }
           const hoy = ahora.toISOString().slice(0, 10);
           const estado = {
             nota: 'Datos del Garmin vía intervals.icu. wellness: sueño (sleepSecs), VFC (hrv, ms), FC en reposo (restingHR). sesiones: tiempos de series y descansos por ejercicio.',
