@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 
 // Ejercicios por grupo muscular. Bootstrapea el selector la primera vez;
 // cualquier ejercicio que registres pasa a mostrarse por uso reciente.
@@ -512,12 +512,54 @@ async function renderHistory() {
   const backupWarn = dsb >= 7
     ? `<div class="backup-warn">⚠️ ${dsb === Infinity ? 'Aún no has hecho una copia de seguridad' : 'Hace ' + dsb + ' días de tu última copia'}. Pulsa <b>Exportar</b> y guarda el archivo en <b>Archivos → iCloud Drive</b> para no perder nada.</div>`
     : '';
-  const note = (noFilter && dsb < 7)
+  const note = (noFilter && dsb < 7 && !(typeof Nube !== 'undefined' && Nube.activa()))
     ? `<p class="backup-note"><b>Copiar 15 días</b> es lo que pegas en un chat para que te analicen la última semana. <b>Exportar</b> guarda el respaldo completo — hazlo cada semana y guárdalo en iCloud Drive: los datos viven solo en este iPhone.</p>`
     : '';
 
-  return backupWarn + tools + search + filters + note + `<div id="hist-list">${buildHistList(all)}</div>` +
-    `<p class="version-tag">Fuerza ${APP_VERSION}${typeof ICU !== 'undefined' ? '' : ' · falta subir js/garmin.js e index.html'}</p>`;
+  return backupWarn + tools + nubeHTML() + search + filters + note + `<div id="hist-list">${buildHistList(all)}</div>` +
+    `<p class="version-tag">Fuerza ${APP_VERSION}${typeof ICU !== 'undefined' && typeof Nube !== 'undefined' ? '' : ' · falta subir algún archivo de js/ o index.html'}</p>`;
+}
+
+// Copia automática en GitHub (privado): tu coach lee de ahí sin copiar y pegar.
+function nubeHTML() {
+  if (typeof Nube === 'undefined') return '';
+  if (!Nube.activa()) {
+    return `
+      <details class="nube">
+        <summary class="nube__head">☁︎ Copia automática en GitHub <span>configurar ›</span></summary>
+        <p class="backup-note">Sube solas tus series y el estado del Garmin a tu repositorio <b>privado</b>. Tu coach lo lee de ahí y además es tu copia de seguridad. La clave se guarda solo en este iPhone.</p>
+        <div class="field">
+          <div class="field__label"><span>Repositorio</span></div>
+          <input class="picker__search" id="f-gh-repo" type="text" autocomplete="off" autocapitalize="off" value="${esc(Nube.REPO_DEF)}" />
+        </div>
+        <div class="field">
+          <div class="field__label"><span>Clave de GitHub</span><span class="field__note">fine-grained · solo ese repo</span></div>
+          <input class="picker__search" id="f-gh-token" type="password" autocomplete="off" placeholder="github_pat_…" />
+        </div>
+        <button class="btn-primary" data-action="nube-activar">Activar copia automática</button>
+      </details>`;
+  }
+  const u = Nube.ultima();
+  const cuando = u ? `${fmtDate(todayISO(new Date(u)))} ${new Date(u).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'aún no';
+  return `
+    <div class="nube nube--on">
+      <div class="nube__head">☁︎ Copia automática activa <span>última: ${esc(cuando)}</span></div>
+      <div class="history__tools">
+        <button class="btn-ghost" data-action="nube-ahora">Subir ahora</button>
+        <button class="btn-ghost" data-action="nube-quitar">Desactivar</button>
+      </div>
+    </div>`;
+}
+
+async function nubeAhora() {
+  toast('Subiendo…');
+  const r = await Nube.sincronizar();
+  if (r.ok) toast(r.subidos ? 'Copia subida a GitHub ✓' : 'Ya estaba al día ✓');
+  else if (r.error === 'clave') toast('Clave de GitHub no válida o sin permiso');
+  else if (r.error === 'repo') toast('No encuentro el repositorio');
+  else if (r.error === 'red') toast('Sin conexión: se subirá más tarde');
+  else toast('No se pudo subir (' + r.error + ')');
+  render();
 }
 
 async function renderDetail(name) {
@@ -636,6 +678,7 @@ async function renderEdit(id) {
 }
 
 async function render() {
+  if (typeof Nube !== 'undefined') Nube.programar(); // sube a GitHub solo si algo cambió
   const view = document.getElementById('view');
   if (state.tab === 'log') view.innerHTML = await renderLog();
   else if (state.tab === 'estado') view.innerHTML = renderEstado();
@@ -806,6 +849,7 @@ async function cargarEstado({ forzar = null } = {}) {
   }
   state.estadoCargando = false;
   if (state.tab === 'estado') render();
+  if (typeof Nube !== 'undefined') Nube.programar(3000);
 }
 
 async function copiarEstado() {
@@ -1051,6 +1095,26 @@ function handleClick(e) {
 
     case 'icu-copy':
       copiarEstado();
+      break;
+
+    case 'nube-activar': {
+      const tok = (document.getElementById('f-gh-token') || {}).value || '';
+      const rep = (document.getElementById('f-gh-repo') || {}).value || '';
+      if (!tok.trim()) { toast('Pega la clave de GitHub'); break; }
+      if (!/^[\w.-]+\/[\w.-]+$/.test(rep.trim())) { toast('Repositorio: usuario/nombre'); break; }
+      Nube.configurar(tok, rep);
+      nubeAhora();
+      break;
+    }
+
+    case 'nube-ahora':
+      nubeAhora();
+      break;
+
+    case 'nube-quitar':
+      if (!window.confirm('¿Desactivar la copia automática y borrar la clave de GitHub de este iPhone?\n\nLo ya subido se queda en el repositorio.')) break;
+      Nube.configurar(null, null);
+      render();
       break;
   }
 }
@@ -1446,7 +1510,10 @@ function init() {
   // Guarda el borrador si iOS cierra o manda la app a segundo plano.
   window.addEventListener('pagehide', captureDraft);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') captureDraft();
+    if (document.visibilityState === 'hidden') {
+      captureDraft();
+      if (typeof Nube !== 'undefined' && Nube.activa()) Nube.sincronizar();
+    }
     else if (state.tab === 'estado') cargarEstado(); // al volver a la app, datos frescos
   });
 

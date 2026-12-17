@@ -15,6 +15,15 @@ Esquema por serie: **Ejercicio · Peso · S1–S4 · RIR · Molestias · Nota** 
 
 ---
 
+## Copia automática en GitHub (v22)
+
+En **Historial → ☁︎ Copia automática en GitHub**, con un repositorio **privado** y una clave *fine-grained* limitada a ese repositorio (permiso *Contents: Read and write*), la app sube sola:
+
+- `datos/series.json` — todas tus series (mismo formato que *Exportar*).
+- `datos/estado.json` — sueño, VFC, FC en reposo, veredicto del día y tiempos de series/descansos del Garmin.
+
+Sube unos segundos después de cada cambio y al salir de la app, solo si algo cambió. Cuenta como copia de seguridad. Tu coach lee el repositorio directamente: ya no hace falta copiar y pegar.
+
 ## Ejercicios sin peso
 
 Deja el peso vacío y se guarda como **peso corporal** (dominadas, fondos, core…). En su gráfica se ve la progresión en repeticiones totales.
@@ -84,6 +93,7 @@ fuerza-app/
 ├── js/db.js                → capa de datos IndexedDB + export/import
 ├── js/app.js               → vistas, lógica, sparkline
 ├── js/garmin.js            → intervals.icu, lector FIT, estado del día, tiempos de series
+├── js/nube.js              → copia automática en GitHub (repositorio privado)
 ├── sw.js                   → service worker (offline)
 ├── manifest.webmanifest    → metadatos PWA (icono, standalone)
 └── icons/                  → iconos (incl. maskable y apple-touch)

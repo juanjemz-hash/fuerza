@@ -473,3 +473,13 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
   display: block; margin: 26px auto 0; background: none; border: 0;
   color: var(--muted); font-size: 12px; text-decoration: underline; font-family: inherit;
 }
+
+/* ---------- Copia automática en GitHub ---------- */
+.nube { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; margin-bottom: 16px; background: var(--ink-2); }
+.nube--on { border-color: var(--good); }
+.nube__head { font-size: 14px; font-weight: 700; display: flex; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.nube__head::-webkit-details-marker { display: none; }
+.nube__head span { font-weight: 500; font-size: 12px; color: var(--muted); }
+.nube--on .nube__head { margin-bottom: 10px; color: var(--good); }
+details.nube[open] .nube__head { margin-bottom: 12px; }
+.nube .history__tools { margin-bottom: 0; }
