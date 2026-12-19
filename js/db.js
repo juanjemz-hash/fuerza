@@ -112,6 +112,7 @@ const DB = (() => {
       while (sets.length && (sets[sets.length - 1] === null || sets[sets.length - 1] === undefined)) sets.pop();
       o.sets = sets;
       if (e.rir !== null && e.rir !== undefined) o.rir = e.rir;
+      if (e.gym) o.gym = e.gym;
       const desc = e.descansos || [];
       if (desc.some((s) => s > 0)) o.descansos = desc;
       if (e.durSeries && e.durSeries.length) o.durSeries = e.durSeries;
@@ -124,8 +125,8 @@ const DB = (() => {
 
   async function exportCSV() {
     const all = await getAll();
-    const head = ['fecha', 'ejercicio', 'grupo', 'peso', 's1', 's2', 's3', 's4', 's5', 's6',
-      'rir', 'volumen', 'descanso_medio_seg', 'molestias', 'nota'];
+    const head = ['fecha', 'gimnasio', 'ejercicio', 'grupo', 'peso', 's1', 's2', 's3', 's4', 's5', 's6',
+      'rir', 'volumen', 'e1rm', 'descanso_medio_seg', 'molestias', 'nota'];
     const esc = (v) => {
       const s = (v ?? '') + '';
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -135,11 +136,13 @@ const DB = (() => {
       const vol = Math.round((+e.peso || 0) * reps) || '';
       const d = (e.descansos || []).filter((s) => s > 0);
       const dm = d.length ? Math.round(d.reduce((a, b) => a + b, 0) / d.length) : '';
+      const mejor = Math.max(0, ...(e.sets || []).map((s) => s || 0));
+      const e1 = +e.peso > 0 && mejor > 0 ? Math.round(+e.peso * (1 + mejor / 30) * 10) / 10 : '';
       return [
-        e.fecha, e.ejercicio, e.grupo ?? '', e.peso,
+        e.fecha, e.gym ?? '', e.ejercicio, e.grupo ?? '', e.peso,
         e.sets?.[0] ?? '', e.sets?.[1] ?? '', e.sets?.[2] ?? '', e.sets?.[3] ?? '',
         e.sets?.[4] ?? '', e.sets?.[5] ?? '',
-        e.rir ?? '', vol, dm, e.molestias ?? '', e.nota ?? '',
+        e.rir ?? '', vol, e1, dm, e.molestias ?? '', e.nota ?? '',
       ].map(esc).join(',');
     });
     return [head.join(','), ...rows].join('\n');
@@ -173,6 +176,30 @@ const DB = (() => {
   async function regroupExercise(name, grupo) {
     const all = await getAll();
     const toUpdate = all.filter((e) => e.ejercicio === name).map((e) => ({ ...e, grupo }));
+    if (!toUpdate.length) return 0;
+    await bulkPut(toUpdate);
+    return toUpdate.length;
+  }
+
+  // Asigna gimnasio a todas las series de un día (para etiquetar sesiones pasadas).
+  async function setDayGym(fecha, gym) {
+    const all = await getAll();
+    const toUpdate = all.filter((e) => e.fecha === fecha).map((e) => (gym ? { ...e, gym } : (() => {
+      const o = { ...e }; delete o.gym; return o;
+    })()));
+    if (!toUpdate.length) return 0;
+    await bulkPut(toUpdate);
+    return toUpdate.length;
+  }
+
+  // Reasigna el grupo muscular de las series que quedaron en "Otros" (o sin grupo),
+  // según un mapa ejercicio -> grupo. No toca las que ya tienen un grupo real.
+  async function migrarGrupos(mapa) {
+    const all = await getAll();
+    const toUpdate = all.filter((e) => {
+      const destino = mapa[e.ejercicio];
+      return destino && (!e.grupo || e.grupo === 'Otros') && e.grupo !== destino;
+    }).map((e) => ({ ...e, grupo: mapa[e.ejercicio] }));
     if (!toUpdate.length) return 0;
     await bulkPut(toUpdate);
     return toUpdate.length;
@@ -214,6 +241,7 @@ const DB = (() => {
     put, getAll, get, remove,
     usedExercises, lastFor, historyFor,
     renameExercise, deleteExercise, regroupExercise, deleteDay,
+    setDayGym, migrarGrupos,
     exportJSON, exportCSV, importJSON,
   };
 })();

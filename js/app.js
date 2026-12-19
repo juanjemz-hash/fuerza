@@ -3,7 +3,34 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v23';
+const APP_VERSION = 'v24';
+
+// Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
+// así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
+const GIMNASIOS = ['Curro', 'Madrid Río', 'Sol', 'VivaGym'];
+
+// Ejercicios que quedaron en "Otros" y sí tienen grupo claro. Se corrige una vez,
+// al arrancar, sobre las series que estén en "Otros" o sin grupo.
+const REAGRUPAR = {
+  'Lunges barra asistida': 'Cuádriceps',
+  'Leg extensión máquina dual': 'Cuádriceps',
+  'Leg curl tumbado': 'Isquios y glúteo',
+  'Leg curl sentado máquina dual': 'Isquios y glúteo',
+  'Curl martillo mancuernas': 'Bíceps',
+  'Curl biceps cuerda': 'Bíceps',
+  'Elevación gemelos': 'Gemelos',
+  'Extension triceps cuerda': 'Tríceps',
+  'Extensión tríceps mancuerna': 'Tríceps',
+  'Seated triceps': 'Tríceps',
+  'Extension triceps máquina': 'Tríceps',
+  'Aperturas mancuernas': 'Pecho',
+  'Press tumbado a una mano (prono -discos)': 'Pecho',
+  'Press hombro unilateral máquina': 'Hombro',
+  'Iso lateral front lat / 1 mano': 'Espalda',
+  'Pull down unilateral máquina polea': 'Espalda',
+};
+// Se quedan fuera a propósito: los dos "Superset bíceps/tríceps" (son dos grupos,
+// asignarles uno sería inventar) y "Antebrazo barra Z" (no hay grupo de antebrazo).
 
 // Ejercicios por grupo muscular. Bootstrapea el selector la primera vez;
 // cualquier ejercicio que registres pasa a mostrarse por uso reciente.
@@ -46,6 +73,9 @@ const state = {
   renameFor: null,       // ejercicio que se está renombrando/fusionando
   renameQuery: '',       // texto escrito en la pantalla de renombrar
   draft: null,           // formulario a medio rellenar, para no perderlo al cambiar de pestaña
+  gym: null,             // gimnasio de la sesión de hoy; se pega a todas las series del día
+  detailGym: null,       // filtro de gimnasio dentro de la ficha de un ejercicio
+  gymPara: null,         // fecha del día del historial cuyo selector de gimnasio está abierto
 };
 
 /* ---------------------------- helpers ---------------------------- */
@@ -109,6 +139,27 @@ function fmtVol(kg) {
 
 // Ejercicios sin carga (dominadas, fondos, core…): peso 0 = peso corporal.
 function pesoStr(p) { return +p > 0 ? `${+p} kg` : 'Peso corporal'; }
+
+// 1RM estimado (Epley) a partir de la mejor serie. Sin carga no tiene sentido.
+function e1rmDe(e) {
+  const mejor = Math.max(0, ...(e.sets || []).map((s) => s || 0));
+  if (!(+e.peso > 0) || !mejor) return null;
+  return Math.round(+e.peso * (1 + mejor / 30) * 10) / 10;
+}
+
+function fmtE1rm(v) { return v == null ? '—' : String(+v.toFixed(1)).replace('.', ',') + ' kg'; }
+
+// Gimnasios presentes en un conjunto de series, del más reciente al más antiguo.
+function gymsDe(entries) {
+  const out = [];
+  entries.forEach((e) => { if (e.gym && !out.includes(e.gym)) out.push(e.gym); });
+  return out;
+}
+
+function gymBarHTML(selected, action, extra = '') {
+  return GIMNASIOS.map((g) => `
+    <button class="groupchip${selected === g ? ' is-active' : ''}" data-action="${action}" data-gym="${esc(g)}"${extra}>${esc(g)}</button>`).join('');
+}
 
 function hhmm(ms) {
   return new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -303,6 +354,8 @@ async function renderLog() {
   if (!state.selectedExercise) {
     await ensureExerciseList();
     return `
+      <p class="section-label">¿Dónde entrenas hoy?</p>
+      <div class="groupbar" id="pick-gymbar">${gymBarHTML(state.gym, 'gym-pick')}</div>
       <p class="section-label">Registrar serie</p>
       <input class="picker__search" type="text" inputmode="search"
         placeholder="Buscar o añadir ejercicio…" autocomplete="off" />
@@ -312,7 +365,13 @@ async function renderLog() {
   }
 
   const name = state.selectedExercise;
-  const hist = await DB.historyFor(name);
+  const histTodo = await DB.historyFor(name);
+  // Comparar solo contra el mismo gimnasio: la misma etiqueta en otro sitio es otra máquina.
+  const mismoGym = state.gym ? histTodo.filter((e) => e.gym === state.gym) : [];
+  const soloEsteGym = mismoGym.length > 0;
+  const hist = soloEsteGym ? mismoGym : histTodo;
+  // Hay historial del ejercicio, pero no en este gimnasio: las cargas no son comparables.
+  const otroSitio = !!state.gym && !soloEsteGym && histTodo.some((e) => e.gym && e.gym !== state.gym);
   const last = hist[0] || null;
   const prev = hist[1] || null;
   const draft = (state.draft && state.draft.exercise === name) ? state.draft : null;
@@ -320,15 +379,19 @@ async function renderLog() {
   let card;
   if (last) {
     let delta = '';
-    if (prev && last.peso !== prev.peso) {
+    // Solo se compara carga con carga del mismo sitio.
+    if (prev && last.peso !== prev.peso && (last.gym || null) === (prev.gym || null)) {
       const d = last.peso - prev.peso;
       const up = d > 0;
       delta = `<div class="lastcard__delta">${up ? '▲' : '▼'} <b style="color:${up ? 'var(--good)' : 'var(--danger)'}">${up ? '+' : ''}${(+d.toFixed(2))} kg</b> desde la sesión anterior</div>`;
     }
+    if (otroSitio) {
+      delta = `<div class="lastcard__delta">⚠ Fue en ${esc(last.gym || 'otro gimnasio')}. La carga no es comparable aquí.</div>`;
+    }
     card = `
       <div class="lastcard lastcard--tap" data-action="open-last" data-ex="${esc(name)}">
         <div class="lastcard__top">
-          <span class="lastcard__label">Última vez</span>
+          <span class="lastcard__label">Última vez${soloEsteGym ? ` en ${esc(state.gym)}` : ''}</span>
           <span class="lastcard__date">${fmtDate(last.fecha)} · ${daysAgo(last.fecha)} ›</span>
         </div>
         <div class="lastcard__row">
@@ -349,6 +412,7 @@ async function renderLog() {
   return `
     <button class="log__back" data-action="back-to-picker">‹ Cambiar ejercicio</button>
     <h1 class="log__title">${state.usedSet.has(name) ? esc(name) : 'Nuevo ejercicio'}</h1>
+    <div class="groupbar groupbar--sub" id="f-gym">${gymBarHTML(state.gym, 'gym-pick')}</div>
     ${card}
     ${!state.usedSet.has(name) ? `
     <div class="field">
@@ -422,13 +486,18 @@ function buildHistList(all) {
   return groups.map((g) => {
     const vol = g.items.reduce((a, e) => a + volumenDe(e), 0);
     const nSeries = g.items.reduce((a, e) => a + seriesDe(e), 0);
+    const gymDia = g.items.find((e) => e.gym)?.gym || null;
+    const abierto = state.gymPara === g.fecha;
     return `
     <section class="daygroup">
       <h2 class="daygroup__head">
         <span>${fmtDate(g.fecha, { weekday: 'long', day: 'numeric', month: 'long' })}</span>
         ${sinFiltro ? `<button class="daygroup__del" data-action="delete-day" data-fecha="${esc(g.fecha)}" aria-label="Eliminar este día">✕</button>` : ''}
       </h2>
-      <p class="daygroup__stats num">${horarioDia(g.fecha, g.items) ? horarioDia(g.fecha, g.items) + ' · ' : ''}${fmtVol(vol)} · ${nSeries} series · ${g.items.length} ejercicio${g.items.length === 1 ? '' : 's'}</p>
+      <p class="daygroup__stats num">${horarioDia(g.fecha, g.items) ? horarioDia(g.fecha, g.items) + ' · ' : ''}${fmtVol(vol)} · ${nSeries} series · ${g.items.length} ejercicio${g.items.length === 1 ? '' : 's'}
+        · <button class="daygroup__gym${gymDia ? '' : ' daygroup__gym--falta'}" data-action="day-gym-open" data-fecha="${esc(g.fecha)}">${gymDia ? esc(gymDia) : '⊕ gimnasio'}</button></p>
+      ${abierto ? `<div class="groupbar groupbar--sub" style="margin-bottom:10px">${
+        gymBarHTML(gymDia, 'day-gym', ` data-fecha="${esc(g.fecha)}"`)}</div>` : ''}
       ${g.items.map((e) => `
         <div class="entry" data-action="open-detail" data-ex="${esc(e.ejercicio)}">
           <div class="entry__main">
@@ -563,15 +632,48 @@ async function nubeAhora() {
 }
 
 async function renderDetail(name) {
-  const hist = await DB.historyFor(name);
-  if (!hist.length) { state.detail = null; return renderHistory(); }
+  const histTodo = await DB.historyFor(name);
+  if (!histTodo.length) { state.detail = null; return renderHistory(); }
+
+  // Las máquinas con la misma etiqueta no son comparables entre gimnasios. Si el
+  // ejercicio se ha hecho en más de un sitio, por defecto se mira solo el del
+  // último entreno: así la progresión que se ve es real y no un cambio de máquina.
+  const gyms = gymsDe(histTodo);
+  const porDefecto = gyms.length > 1 ? gyms[0] : null;
+  const gymActivo = state.detailGym === null
+    ? porDefecto
+    : (gyms.includes(state.detailGym) ? state.detailGym : null);
+  const hist = gymActivo ? histTodo.filter((e) => e.gym === gymActivo) : histTodo;
 
   const asc = [...hist].reverse();
-  const verVol = state.detailVol === 'volumen';
+  const metrica = state.detailVol;            // 'peso' | 'volumen' | 'e1rm'
+  const verVol = metrica === 'volumen';
   // Ejercicio sin carga: la progresión se ve en repeticiones totales.
   const sinPeso = hist.every((e) => !(+e.peso > 0));
   const repsDe = (e) => (e.sets || []).reduce((a, x) => a + (x || 0), 0);
-  const spark = sparkline(asc.map((e) => (sinPeso ? repsDe(e) : verVol ? volumenDe(e) : +e.peso)));
+  const valorDe = (e) => {
+    if (sinPeso) return repsDe(e);
+    if (metrica === 'volumen') return volumenDe(e);
+    if (metrica === 'e1rm') return e1rmDe(e) || 0;
+    return +e.peso;
+  };
+  const spark = sparkline(asc.map(valorDe));
+
+  // Regla 5: revisión cada 3 sesiones en el MISMO gimnasio. Si el e1RM no ha
+  // subido respecto a 3 sesiones atrás, toca cambiar el estímulo o el ejercicio.
+  let avisoRegla5 = '';
+  if (!sinPeso && gymActivo && hist.length >= 3) {
+    const ahora = e1rmDe(hist[0]);
+    const hace3 = e1rmDe(hist[2]);
+    if (ahora != null && hace3 != null) {
+      if (ahora <= hace3) {
+        avisoRegla5 = `<p class="detail__vol" style="color:var(--danger)">⚠ 3 sesiones en ${esc(gymActivo)} sin subir el e1RM (${fmtE1rm(hace3)} → ${fmtE1rm(ahora)}). Toca cambiar el estímulo o el ejercicio.</p>`;
+      } else {
+        const pct = Math.round(((ahora - hace3) / hace3) * 100);
+        avisoRegla5 = `<p class="detail__vol" style="color:var(--good)">e1RM en ${esc(gymActivo)}: ${fmtE1rm(hace3)} → ${fmtE1rm(ahora)} en 3 sesiones${pct ? ` (+${pct}%)` : ''}.</p>`;
+      }
+    }
+  }
 
   // Resumen: volumen de la última sesión y variación respecto a la anterior
   const volAhora = volumenDe(hist[0]);
@@ -592,8 +694,10 @@ async function renderDetail(name) {
       <span class="detail__date">${fmtDate(e.fecha)}</span>
       <span class="detail__stats num">${pesoStr(e.peso)} <small>· ${setsStr(e.sets) || '—'}${
         e.rir !== null && e.rir !== undefined ? ` · RIR ${e.rir === 4 ? '4+' : e.rir}` : ''}${
+        e1rmDe(e) ? ` · e1RM ${fmtE1rm(e1rmDe(e))}` : ''}${
         volumenDe(e) ? ` · ${fmtVol(volumenDe(e))}` : ''}${
-        descansoMedio(e) ? ` · ⏱ ${mmss(descansoMedio(e))}` : ''}</small><span class="detail__edit" aria-hidden="true">✎</span></span>
+        descansoMedio(e) ? ` · ⏱ ${mmss(descansoMedio(e))}` : ''}${
+        !gymActivo && e.gym ? ` · ${esc(e.gym)}` : ''}</small><span class="detail__edit" aria-hidden="true">✎</span></span>
     </div>`).join('');
 
   return `
@@ -608,11 +712,22 @@ async function renderDetail(name) {
       <div class="groupbar" id="d-grupo">${[...GRUPO_NOMBRES, 'Otros'].map((g) =>
         `<button class="groupchip${grupoDe(name) === g ? ' is-active' : ''}" data-action="detail-group" data-group="${esc(g)}">${esc(g)}</button>`).join('')}</div>
     </div>
+    ${gyms.length > 1 ? `
+    <div class="field" style="margin-bottom:14px">
+      <div class="field__label"><span>Gimnasio</span><span class="field__note">solo se compara dentro del mismo sitio</span></div>
+      <div class="groupbar groupbar--sub" id="d-gym">
+        <button class="groupchip${gymActivo ? '' : ' is-active'}" data-action="detail-gym" data-gym="">Todos</button>
+        ${gyms.map((g) => `<button class="groupchip${gymActivo === g ? ' is-active' : ''}" data-action="detail-gym" data-gym="${esc(g)}">${esc(g)}</button>`).join('')}
+      </div>
+    </div>` : ''}
     ${sinPeso ? '<p class="section-label">Repeticiones totales por sesión</p>' : `<div class="groupbar groupbar--sub">
-      <button class="groupchip${verVol ? '' : ' is-active'}" data-action="detail-metric" data-metric="peso">Peso</button>
-      <button class="groupchip${verVol ? ' is-active' : ''}" data-action="detail-metric" data-metric="volumen">Volumen</button>
+      <button class="groupchip${metrica === 'peso' ? ' is-active' : ''}" data-action="detail-metric" data-metric="peso">Peso</button>
+      <button class="groupchip${metrica === 'volumen' ? ' is-active' : ''}" data-action="detail-metric" data-metric="volumen">Volumen</button>
+      <button class="groupchip${metrica === 'e1rm' ? ' is-active' : ''}" data-action="detail-metric" data-metric="e1rm">e1RM</button>
     </div>`}
     ${spark ? `<div class="detail__spark">${spark}</div>` : ''}
+    ${!gymActivo && gyms.length > 1 ? '<p class="detail__vol" style="color:var(--danger)">⚠ Estás viendo sesiones de varios gimnasios mezcladas. La gráfica no es progresión.</p>' : ''}
+    ${avisoRegla5}
     ${volAhora ? `<p class="detail__vol num">${fmtVol(volAhora)} la última sesión ${delta}</p>` : ''}
     <p class="section-label">${hist.length === 1 ? '1 sesión' : hist.length + ' sesiones'} · toca una para editar</p>
     ${sessions}
@@ -875,6 +990,7 @@ async function saveSet() {
   const grupo = grupoEl ? grupoEl.dataset.group : grupoDe(name);
 
   if (!name) { toast('Ponle nombre al ejercicio'); return; }
+  if (!state.gym) { toast('Marca primero el gimnasio'); return; }
   if (sets.every((s) => s === null)) {
     toast('Añade al menos la serie 1');
     return;
@@ -886,6 +1002,7 @@ async function saveSet() {
     timestamp: Date.now(),
     ejercicio: name,
     grupo,
+    gym: state.gym,
     peso,
     sets,
     rir,
@@ -993,6 +1110,7 @@ function handleClick(e) {
     case 'open-detail':
       state.histSearch = ''; // al abrir el ejercicio buscado, se limpia la búsqueda
       state.detail = el.dataset.ex;
+      state.detailGym = null;
       render();
       break;
 
@@ -1033,6 +1151,25 @@ function handleClick(e) {
     case 'detail-metric':
       state.detailVol = el.dataset.metric;
       render();
+      break;
+    case 'gym-pick':
+      // Volver a pulsar el gimnasio activo lo deselecciona.
+      state.gym = (state.gym === el.dataset.gym) ? null : el.dataset.gym;
+      persistGym();
+      render();
+      break;
+    case 'detail-gym':
+      // '' = ver todos los gimnasios mezclados (con aviso); null = automático.
+      state.detailGym = el.dataset.gym;
+      render();
+      break;
+    case 'day-gym-open':
+      state.gymPara = state.gymPara === el.dataset.fecha ? null : el.dataset.fecha;
+      render();
+      break;
+    case 'day-gym':
+      state.gymPara = null;
+      setDayGymNow(el.dataset.fecha, el.dataset.gym);
       break;
 
     case 'delete-exercise':
@@ -1149,6 +1286,23 @@ async function saveEdit(id) {
   }
 }
 
+// Etiqueta un día pasado con el gimnasio en el que se entrenó. Volver a pulsar el
+// mismo gimnasio quita la etiqueta.
+async function setDayGymNow(fecha, gym) {
+  if (!fecha || !gym) return;
+  try {
+    const all = await DB.getAll();
+    const actual = all.find((e) => e.fecha === fecha && e.gym)?.gym || null;
+    const destino = actual === gym ? null : gym;
+    const n = await DB.setDayGym(fecha, destino);
+    toast(destino ? `${fmtDate(fecha)} → ${destino} (${n}) ✓` : `${fmtDate(fecha)} sin gimnasio ✓`);
+    await render();
+  } catch (err) {
+    console.error(err);
+    toast('Error al asignar el gimnasio');
+  }
+}
+
 async function regroupExerciseNow(name, grupo) {
   if (!name || !grupo || grupoDe(name) === grupo) return;
   try {
@@ -1249,6 +1403,7 @@ async function aplicarRename(destino) {
     toast(merged ? `Fusionado en "${destino}" ✓` : `Renombrado (${count} series) ✓`);
     state.renameFor = null;
     state.detail = destino;
+    state.detailGym = null;
     state.histExercise = null;
     await ensureExerciseList();
     await render();
@@ -1447,6 +1602,24 @@ function captureDraft() {
 
 /* Borrador en disco: sobrevive a que se cierre la app o iOS la descargue. */
 const DRAFT_KEY = 'fuerza_draft';
+const GYM_KEY = 'fuerza_gym';
+
+// El gimnasio se pega a la sesión del día: se guarda con la fecha y caduca solo.
+function persistGym() {
+  try {
+    if (state.gym) localStorage.setItem(GYM_KEY, JSON.stringify({ fecha: todayISO(), gym: state.gym }));
+    else localStorage.removeItem(GYM_KEY);
+  } catch (e) { /* sin localStorage */ }
+}
+
+function loadGym() {
+  try {
+    const raw = localStorage.getItem(GYM_KEY);
+    if (!raw) return null;
+    const g = JSON.parse(raw);
+    return (g && g.fecha === todayISO() && GIMNASIOS.includes(g.gym)) ? g.gym : null;
+  } catch (e) { return null; }
+}
 function persistDraft() {
   try {
     if (state.draft) localStorage.setItem(DRAFT_KEY, JSON.stringify(state.draft));
@@ -1471,6 +1644,7 @@ function goToDetail(nombre) {
   captureDraft();
   state.tab = 'history';
   state.detail = nombre;
+  state.detailGym = null;
   state.editId = null;
   state.renameFor = null;
   state.histSearch = '';
@@ -1525,7 +1699,18 @@ function init() {
     state.tab = 'log';
   }
 
+  // El gimnasio marcado hoy sigue puesto aunque se recargue la app.
+  state.gym = loadGym();
+
   render();
+
+  // Corrige una vez los ejercicios que quedaron en "Otros" y sí tienen grupo claro.
+  DB.migrarGrupos(REAGRUPAR).then(async (n) => {
+    if (!n) return;
+    await ensureExerciseList();
+    await render();
+    toast(`${n} series reagrupadas ✓`);
+  }).catch((err) => console.warn('No se pudieron reagrupar:', err));
 
   // Con la clave puesta, al abrir la app trae los datos del día y los tiempos de la última sesión.
   if (typeof ICU !== 'undefined' && ICU.key()) setTimeout(cargarEstado, 400);
