@@ -297,6 +297,59 @@ body {
   font-size: 13px; color: var(--muted); font-weight: 600;
   margin: -8px 0 16px; text-align: center;
 }
+/* ---- Semáforo de volumen semanal (arriba del historial) ---- */
+.sem { margin-bottom: 18px; }
+.sem__row {
+  display: grid; grid-template-columns: 1fr 64px auto auto; align-items: center;
+  gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line);
+}
+.sem__row:last-child { border-bottom: none; }
+.sem__name { font-size: 13px; font-weight: 600; color: var(--paper); }
+.sem__prio { color: var(--gold-dim); font-weight: 600; font-size: 10px; margin-left: 4px; }
+.sem__bar {
+  height: 5px; border-radius: 3px; background: var(--ink-3);
+  overflow: hidden; display: block;
+}
+.sem__fill { display: block; height: 100%; border-radius: 3px; }
+.sem__fill--verde { background: var(--good); }
+.sem__fill--rojo  { background: var(--danger); }
+.sem__fill--gris  { background: var(--muted); opacity: 0.5; }
+.sem__num { font-size: 13px; font-weight: 700; color: var(--paper); text-align: right; }
+.sem__num small { color: var(--muted); font-weight: 600; font-size: 10px; }
+.sem__luz { font-size: 10px; font-weight: 700; min-width: 62px; text-align: right; }
+.sem__luz--verde { color: var(--good); }
+.sem__luz--rojo  { color: var(--danger); }
+.sem__luz--gris  { color: var(--muted); }
+
+/* ---- Chip de volumen del grupo, en la pantalla de registrar ---- */
+.volchip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 9px 13px; margin-bottom: 12px;
+  font-size: 12px;
+}
+.volchip__grupo { font-weight: 700; color: var(--paper); }
+.volchip__dato { color: var(--muted); font-weight: 600; }
+.volchip__dato b { font-size: 14px; margin-left: 2px; }
+.volchip__dato small { font-size: 10px; opacity: 0.8; }
+.volchip__dato--verde b { color: var(--good); }
+.volchip__dato--ambar b { color: var(--warn); }
+.volchip__dato--rojo  b { color: var(--danger); }
+.volchip__dato--gris  b { color: var(--muted); }
+.volchip__txt { margin-left: auto; font-weight: 700; font-size: 11px; }
+.volchip__txt--verde { color: var(--good); }
+.volchip__txt--rojo  { color: var(--danger); }
+.volchip__txt--gris  { color: var(--muted); }
+
+/* ---- Aviso de fallos del día, junto al selector de RIR ---- */
+.fallos {
+  margin-top: 9px; padding: 9px 12px; border-radius: var(--r-sm);
+  font-size: 12px; line-height: 1.45;
+}
+.fallos--ambar { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-dim); }
+.fallos--rojo  { background: rgba(216, 115, 79, 0.14); color: var(--danger); border: 1px solid var(--danger); }
+.fallos b { font-weight: 700; }
+
 /* Gimnasio del día: etiqueta si está puesto, llamada a ponerlo si falta. */
 .daygroup__gym {
   background: none; border: none; cursor: pointer; padding: 0;

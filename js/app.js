@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v25';
+const APP_VERSION = 'v26';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -161,6 +161,76 @@ function gymsDe(entries) {
   const out = [];
   entries.forEach((e) => { if (e.gym && !out.includes(e.gym)) out.push(e.gym); });
   return out;
+}
+
+/* ------------------- volumen semanal y fallos del día ------------------- *
+ * Objetivos del bloque de volumen: prioritarios 14-18 series/semana, resto
+ * 8-12, y como mucho ~10 series directas por músculo en una misma sesión.
+ * La regla de fallo: RIR 0 solo en el primer ejercicio del día.
+ * ------------------------------------------------------------------------ */
+const PRIORITARIOS = ['Pecho', 'Hombro', 'Bíceps', 'Tríceps'];
+const TOPE_SESION = 10;   // series directas por músculo en una sesión
+
+function objetivoDe(grupo) { return PRIORITARIOS.includes(grupo) ? [14, 18] : [8, 12]; }
+
+// Lunes de la semana a la que pertenece una fecha ISO.
+function lunesDe(iso) {
+  const d = new Date(iso + 'T00:00:00');
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return todayISO(d);
+}
+
+// El grupo guardado en la serie manda: es el que corrigió la migración y no
+// depende de que la lista de ejercicios se haya cargado ya. grupoDe() es el
+// respaldo para series antiguas que no lo tengan.
+function grupoEntrada(e) { return e.grupo || grupoDe(e.ejercicio); }
+
+// Series por grupo muscular entre dos fechas ISO, ambas incluidas.
+function seriesPorGrupo(all, desde, hasta) {
+  const out = {};
+  all.forEach((e) => {
+    if (e.fecha < desde || e.fecha > hasta) return;
+    const g = grupoEntrada(e);
+    out[g] = (out[g] || 0) + seriesDe(e);
+  });
+  return out;
+}
+
+// Ejercicios llevados a fallo hoy (RIR 0). La regla permite uno, el primero.
+function fallosHoy(all) {
+  return all.filter((e) => e.fecha === todayISO() && e.rir === 0);
+}
+
+function luzDe(n, [lo, hi]) {
+  if (n > hi) return { clase: 'rojo', txt: `${n - hi} de más` };
+  if (n < lo) return { clase: 'gris', txt: `faltan ${lo - n}` };
+  return { clase: 'verde', txt: 'en rango' };
+}
+
+// Bloque de la semana en curso: una fila por grupo, con su luz.
+function semaforoHTML(all) {
+  const desde = lunesDe(todayISO());
+  const sem = seriesPorGrupo(all, desde, todayISO());
+  const grupos = GRUPO_NOMBRES.filter((g) => g !== 'Core' || sem[g]);
+  const filas = grupos.map((g) => {
+    const n = sem[g] || 0;
+    const obj = objetivoDe(g);
+    const { clase, txt } = luzDe(n, obj);
+    const pct = Math.min(100, Math.round((n / obj[1]) * 100));
+    return `
+      <div class="sem__row">
+        <span class="sem__name">${esc(g)}${PRIORITARIOS.includes(g) ? '<small class="sem__prio">·prioritario</small>' : ''}</span>
+        <span class="sem__bar"><i class="sem__fill sem__fill--${clase}" style="width:${pct}%"></i></span>
+        <span class="sem__num num">${n}<small>/${obj[0]}-${obj[1]}</small></span>
+        <span class="sem__luz sem__luz--${clase}">${txt}</span>
+      </div>`;
+  }).join('');
+  const dias = new Set(all.filter((e) => e.fecha >= desde).map((e) => e.fecha)).size;
+  return `
+    <section class="sem">
+      <p class="section-label">Esta semana · desde el ${fmtDate(desde, { day: 'numeric', month: 'short' })} · ${dias} día${dias === 1 ? '' : 's'}</p>
+      ${filas}
+    </section>`;
 }
 
 function gymBarHTML(selected, action, extra = '') {
@@ -372,7 +442,8 @@ async function renderLog() {
   }
 
   const name = state.selectedExercise;
-  const histTodo = await DB.historyFor(name);
+  const todo = await DB.getAll();
+  const histTodo = todo.filter((e) => e.ejercicio === name);
   // Comparar solo contra el mismo gimnasio: la misma etiqueta en otro sitio es otra máquina.
   const mismoGym = state.gym ? histTodo.filter((e) => e.gym === state.gym) : [];
   const soloEsteGym = mismoGym.length > 0;
@@ -416,10 +487,36 @@ async function renderLog() {
 
   const ph = (i) => (last && last.sets && last.sets[i] != null ? `placeholder="${last.sets[i]}"` : 'placeholder="–"');
 
+  // Volumen del grupo de ESTE ejercicio: lo que llevas hoy y en la semana.
+  const grupoAct = (histTodo[0] && histTodo[0].grupo) || grupoDe(name);
+  const objAct = objetivoDe(grupoAct);
+  const semAct = (seriesPorGrupo(todo, lunesDe(todayISO()), todayISO())[grupoAct] || 0);
+  const hoyAct = (seriesPorGrupo(todo, todayISO(), todayISO())[grupoAct] || 0);
+  const luzSem = luzDe(semAct, objAct);
+  const luzHoy = hoyAct > TOPE_SESION ? 'rojo' : hoyAct === TOPE_SESION ? 'ambar' : 'verde';
+  const volChip = grupoAct === 'Otros' ? '' : `
+    <div class="volchip">
+      <span class="volchip__grupo">${esc(grupoAct)}</span>
+      <span class="volchip__dato volchip__dato--${luzHoy}">hoy <b class="num">${hoyAct}</b><small>/${TOPE_SESION}</small></span>
+      <span class="volchip__dato volchip__dato--${luzSem.clase}">semana <b class="num">${semAct}</b><small>/${objAct[0]}-${objAct[1]}</small></span>
+      <span class="volchip__txt volchip__txt--${luzSem.clase}">${luzSem.txt}</span>
+    </div>`;
+
+  // Fallos del día. La regla: RIR 0 solo en el primer ejercicio.
+  const fallos = fallosHoy(todo);
+  const yaFalloEste = fallos.some((e) => e.ejercicio === name);
+  const falloAviso = fallos.length === 0 ? '' : `
+    <div class="fallos fallos--${fallos.length > 1 ? 'rojo' : 'ambar'}">
+      ${fallos.length === 1
+        ? `Hoy ya has ido a fallo en <b>${esc(fallos[0].ejercicio)}</b>. Tu regla permite uno al día${yaFalloEste ? '' : ', así que este va a RIR 1 o más'}.`
+        : `Hoy llevas <b>${fallos.length} ejercicios a fallo</b> (${fallos.map((e) => esc(e.ejercicio)).join(', ')}). La regla permite uno.`}
+    </div>`;
+
   return `
     <button class="log__back" data-action="back-to-picker">‹ Cambiar ejercicio</button>
     <h1 class="log__title">${state.usedSet.has(name) ? esc(name) : 'Nuevo ejercicio'}</h1>
     <div class="groupbar groupbar--sub" id="f-gym">${gymBarHTML(state.gym, 'gym-pick')}</div>
+    ${volChip}
     ${card}
     ${!state.usedSet.has(name) ? `
     <div class="field">
@@ -453,6 +550,7 @@ async function renderLog() {
       <div class="field__label"><span>RIR</span><span class="field__note">objetivo 1–2</span></div>
       <div class="rir" id="f-rir">${rirHTML(draft && draft.rir != null ? parseInt(draft.rir, 10) : null)}</div>
       <p class="rir__legend">0 fallo · 1–2 productivo · 3 ligero · 4+ demasiado ligero</p>
+      ${falloAviso}
     </div>
 
     <div class="field">
@@ -592,7 +690,11 @@ async function renderHistory() {
     ? `<p class="backup-note"><b>Copiar 15 días</b> es lo que pegas en un chat para que te analicen la última semana. <b>Exportar</b> guarda el respaldo completo — hazlo cada semana y guárdalo en iCloud Drive: los datos viven solo en este iPhone.</p>`
     : '';
 
-  return backupWarn + tools + nubeHTML() + search + filters + note + `<div id="hist-list">${buildHistList(all)}</div>` +
+  // El semáforo de la semana va arriba del todo y solo sin filtros puestos:
+  // con un filtro aplicado el historial está para buscar, no para revisar volumen.
+  const semana = noFilter ? semaforoHTML(all) : '';
+
+  return backupWarn + semana + tools + nubeHTML() + search + filters + note + `<div id="hist-list">${buildHistList(all)}</div>` +
     `<p class="version-tag">Fuerza ${APP_VERSION}${typeof ICU !== 'undefined' && typeof Nube !== 'undefined' ? '' : ' · falta subir algún archivo de js/ o index.html'}</p>`;
 }
 
@@ -1081,6 +1183,13 @@ function handleClick(e) {
       document.querySelectorAll('#f-rir .rir__opt').forEach((o) => o.classList.remove('is-active'));
       if (!wasActive) el.classList.add('is-active'); // segundo toque = deseleccionar
       captureDraft();
+      // Avisa en el momento de marcar fallo si hoy ya se ha ido a fallo en otro ejercicio.
+      if (!wasActive && el.dataset.rir === '0') {
+        DB.getAll().then((all) => {
+          const otros = fallosHoy(all).filter((e) => e.ejercicio !== state.selectedExercise);
+          if (otros.length) toast(`⚠ Hoy ya fuiste a fallo en ${otros[0].ejercicio}`);
+        }).catch(() => {});
+      }
       break;
     }
 
