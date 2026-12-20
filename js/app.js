@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v27';
+const APP_VERSION = 'v28';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -278,11 +278,32 @@ function lecturaCuerpo(lista) {
   return out;
 }
 
+// Pesos que ya vienen de intervals.icu (de la báscula vía Salud, o de Garmin).
+// La app los descarga junto al resto del bienestar: aquí solo se leen.
+function pesosDeEstado() {
+  const lista = (state.estado && state.estado.lista) || [];
+  const out = {};
+  lista.forEach((w) => { if (w && w.id && w.weight != null) out[w.id] = +w.weight; });
+  return out;
+}
+
+// Una sola serie de medidas. El peso que llega solo manda; el apuntado a mano
+// cubre los días que no trae (y los anteriores a la ventana que descarga).
+function serieCuerpo() {
+  const porFecha = {};
+  (state.cuerpo || []).forEach((e) => { porFecha[e.fecha] = { ...e }; });
+  Object.entries(pesosDeEstado()).forEach(([fecha, peso]) => {
+    porFecha[fecha] = { ...(porFecha[fecha] || { fecha }), peso, pesoAuto: true };
+  });
+  return Object.values(porFecha).sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+}
+
 function cuerpoHTML() {
-  const lista = state.cuerpo || [];
+  const lista = serieCuerpo();
   const hoy = todayISO();
   const deHoy = lista.find((e) => e.fecha === hoy) || null;
   const l = lecturaCuerpo(lista);
+  const nAuto = lista.filter((e) => e.pesoAuto).length;
 
   let resumen = '';
   if (l.ritmo !== undefined) {
@@ -310,9 +331,12 @@ function cuerpoHTML() {
       <div class="cuerpo__fila">
         <span class="cuerpo__fecha">${fmtDate(e.fecha, { day: 'numeric', month: 'short' })}</span>
         <span class="cuerpo__dato num">${e.peso != null ? num1(e.peso) + ' kg' : '—'}${
+          e.pesoAuto ? '<small class="cuerpo__auto" title="Llega solo desde intervals.icu">⟳</small>' : ''}${
           dP ? `<small class="cuerpo__delta">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
         <span class="cuerpo__dato num">${e.cintura != null ? num1(e.cintura) + ' cm' : '—'}</span>
-        <button class="daygroup__del" data-action="cuerpo-del" data-fecha="${esc(e.fecha)}" aria-label="Borrar">✕</button>
+        ${e.pesoAuto && e.cintura == null
+          ? '<span class="cuerpo__hueco"></span>'
+          : `<button class="daygroup__del" data-action="cuerpo-del" data-fecha="${esc(e.fecha)}" aria-label="Borrar">✕</button>`}
       </div>`;
   }).join('');
 
@@ -326,7 +350,7 @@ function cuerpoHTML() {
           <input class="picker__search" id="f-cuerpo-fecha" type="date" value="${esc(hoy)}" max="${esc(hoy)}" />
         </div>
         <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span></label>
+          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span>${nAuto ? '<span class="field__note">llega solo</span>' : ''}</label>
           <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1"
             placeholder="${deHoy && deHoy.peso != null ? num1(deHoy.peso) : '—'}" />
         </div>
@@ -337,7 +361,9 @@ function cuerpoHTML() {
         </div>
       </div>
       <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>
-      ${filas ? `<p class="section-label">Últimas medidas</p>${filas}` : '<p class="backup-note">Apunta el peso cuando te peses y la cintura los miércoles. Con un dato por semana basta.</p>'}
+      ${filas
+        ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde intervals.icu' : ''}</p>${filas}`
+        : '<p class="backup-note">La cintura, a mano los miércoles. El peso llega solo si la báscula alcanza intervals.icu; si no, apúntalo aquí. Con un dato por semana basta.</p>'}
     </section>`;
 }
 
