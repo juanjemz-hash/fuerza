@@ -110,6 +110,12 @@ const Nube = (() => {
         const series = await DB.exportJSON();
         if (await subir('datos/series.json', series, msg)) subidos++;
 
+        // Medidas corporales (peso y cintura), apuntadas a mano en la app.
+        if (DB.exportCuerpo) {
+          const cuerpo = await DB.exportCuerpo();
+          if (await subir('datos/cuerpo.json', cuerpo, msg)) subidos++;
+        }
+
         if (typeof Estado !== 'undefined') {
           let wellness = [];
           let leidoEn = null;

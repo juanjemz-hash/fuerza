@@ -297,6 +297,37 @@ body {
   font-size: 13px; color: var(--muted); font-weight: 600;
   margin: -8px 0 16px; text-align: center;
 }
+/* ---- Peso y cintura (pestaña Estado) ---- */
+.cuerpo { margin-bottom: 26px; }
+.cuerpo__linea {
+  padding: 9px 12px; border-radius: var(--r-sm); margin-bottom: 8px;
+  font-size: 12px; line-height: 1.5; border: 1px solid var(--line);
+  background: var(--ink-2); color: var(--muted);
+}
+.cuerpo__linea b { color: var(--paper); font-size: 13px; }
+.cuerpo__linea span { display: block; margin-top: 2px; font-size: 11px; }
+.cuerpo__linea--verde { border-color: var(--good); }
+.cuerpo__linea--verde b { color: var(--good); }
+.cuerpo__linea--ambar { border-color: var(--gold-dim); }
+.cuerpo__linea--ambar b { color: var(--gold); }
+.cuerpo__linea--rojo { border-color: var(--danger); }
+.cuerpo__linea--rojo b { color: var(--danger); }
+.cuerpo__linea--gris b { color: var(--muted); }
+
+.cuerpo__form { display: flex; gap: 8px; margin: 12px 0 10px; }
+.cuerpo__campo { flex: 1; min-width: 0; }
+.cuerpo__campo .field__label { margin-bottom: 4px; }
+.cuerpo__campo input { width: 100%; }
+
+.cuerpo__fila {
+  display: grid; grid-template-columns: 1fr auto auto 28px; align-items: center;
+  gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line);
+}
+.cuerpo__fila:last-child { border-bottom: none; }
+.cuerpo__fecha { font-size: 12px; color: var(--muted); font-weight: 600; }
+.cuerpo__dato { font-size: 13px; font-weight: 700; color: var(--paper); text-align: right; }
+.cuerpo__delta { color: var(--muted); font-weight: 600; font-size: 10px; margin-left: 5px; }
+
 /* ---- Semáforo de volumen semanal (arriba del historial) ---- */
 .sem { margin-bottom: 18px; }
 .sem__row {

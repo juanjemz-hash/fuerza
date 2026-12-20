@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -83,6 +83,7 @@ const state = {
   gym: null,             // gimnasio de la sesión de hoy; se pega a todas las series del día
   detailGym: null,       // filtro de gimnasio dentro de la ficha de un ejercicio
   gymPara: null,         // fecha del día del historial cuyo selector de gimnasio está abierto
+  cuerpo: [],            // medidas corporales (peso y cintura), de la más reciente a la más antigua
 };
 
 /* ---------------------------- helpers ---------------------------- */
@@ -168,6 +169,16 @@ function gymsDe(entries) {
  * 8-12, y como mucho ~10 series directas por músculo en una misma sesión.
  * La regla de fallo: RIR 0 solo en el primer ejercicio del día.
  * ------------------------------------------------------------------------ */
+// Objetivos del bloque de volumen, para contrastar las medidas corporales.
+// Si cambia el bloque, se cambian aquí.
+const OBJ_CUERPO = {
+  desde: '2026-12-21',   // lunes del mesociclo 1
+  pesoBase: 83,          // kg al empezar
+  ritmo: [0.1, 0.2],     // kg por semana
+  cinturaBase: 85,       // cm al empezar
+  cinturaTope: 87,       // cm: condición de parada del bloque
+};
+
 const PRIORITARIOS = ['Pecho', 'Hombro', 'Bíceps', 'Tríceps'];
 const TOPE_SESION = 10;   // series directas por músculo en una sesión
 
@@ -230,6 +241,103 @@ function semaforoHTML(all) {
     <section class="sem">
       <p class="section-label">Esta semana · desde el ${fmtDate(desde, { day: 'numeric', month: 'short' })} · ${dias} día${dias === 1 ? '' : 's'}</p>
       ${filas}
+    </section>`;
+}
+
+/* ---------------------- medidas corporales ---------------------- */
+
+function num1(v) { return v == null ? '—' : String(+(+v).toFixed(1)).replace('.', ','); }
+
+function semanasEntre(a, b) { return (new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 604800000; }
+
+// Lectura del progreso: ¿el peso va dentro del corredor del bloque y la cintura
+// se acerca al tope? Devuelve null si aún no hay con qué comparar.
+function lecturaCuerpo(lista) {
+  const pesos = lista.filter((e) => e.peso != null).slice().reverse();     // antigua -> nueva
+  const cinturas = lista.filter((e) => e.cintura != null).slice().reverse();
+  const out = { pesos: pesos.length, cinturas: cinturas.length };
+
+  if (pesos.length >= 2) {
+    const ini = pesos[0], fin = pesos[pesos.length - 1];
+    const sem = semanasEntre(ini.fecha, fin.fecha);
+    if (sem >= 1) {
+      const ritmo = (fin.peso - ini.peso) / sem;
+      const [lo, hi] = OBJ_CUERPO.ritmo;
+      out.ritmo = ritmo;
+      out.ritmoClase = ritmo > hi ? 'rojo' : ritmo < lo ? 'gris' : 'verde';
+      out.ritmoTxt = ritmo > hi ? 'subiendo rápido' : ritmo < lo ? 'por debajo del objetivo' : 'en el corredor';
+      out.pesoIni = ini; out.pesoFin = fin; out.semanas = sem;
+    }
+  }
+  if (cinturas.length) {
+    const ult = cinturas[cinturas.length - 1];
+    out.cintura = ult;
+    out.margen = +(OBJ_CUERPO.cinturaTope - ult.cintura).toFixed(1);
+    out.cinturaClase = out.margen <= 0 ? 'rojo' : out.margen <= 0.5 ? 'ambar' : 'verde';
+  }
+  return out;
+}
+
+function cuerpoHTML() {
+  const lista = state.cuerpo || [];
+  const hoy = todayISO();
+  const deHoy = lista.find((e) => e.fecha === hoy) || null;
+  const l = lecturaCuerpo(lista);
+
+  let resumen = '';
+  if (l.ritmo !== undefined) {
+    resumen += `
+      <div class="cuerpo__linea cuerpo__linea--${l.ritmoClase}">
+        <b class="num">${num1(l.pesoIni.peso)} → ${num1(l.pesoFin.peso)} kg</b>
+        en ${num1(l.semanas)} semanas · <b class="num">${l.ritmo >= 0 ? '+' : ''}${num1(l.ritmo)} kg/semana</b>
+        <span>${l.ritmoTxt} (objetivo ${num1(OBJ_CUERPO.ritmo[0])}–${num1(OBJ_CUERPO.ritmo[1])})</span>
+      </div>`;
+  } else if (l.pesos === 1) {
+    resumen += `<div class="cuerpo__linea cuerpo__linea--gris">Un solo peso apuntado. Con el segundo, a una semana vista, ya se puede leer el ritmo.</div>`;
+  }
+  if (l.cintura) {
+    resumen += `
+      <div class="cuerpo__linea cuerpo__linea--${l.cinturaClase}">
+        <b class="num">${num1(l.cintura.cintura)} cm</b> de cintura
+        <span>${l.margen > 0 ? `quedan ${num1(l.margen)} cm hasta el tope de ${OBJ_CUERPO.cinturaTope}` : `has pasado el tope de ${OBJ_CUERPO.cinturaTope} cm: toca valorar definición`}</span>
+      </div>`;
+  }
+
+  const filas = lista.slice(0, 10).map((e, i) => {
+    const sig = lista[i + 1];
+    const dP = (sig && e.peso != null && sig.peso != null) ? e.peso - sig.peso : null;
+    return `
+      <div class="cuerpo__fila">
+        <span class="cuerpo__fecha">${fmtDate(e.fecha, { day: 'numeric', month: 'short' })}</span>
+        <span class="cuerpo__dato num">${e.peso != null ? num1(e.peso) + ' kg' : '—'}${
+          dP ? `<small class="cuerpo__delta">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
+        <span class="cuerpo__dato num">${e.cintura != null ? num1(e.cintura) + ' cm' : '—'}</span>
+        <button class="daygroup__del" data-action="cuerpo-del" data-fecha="${esc(e.fecha)}" aria-label="Borrar">✕</button>
+      </div>`;
+  }).join('');
+
+  return `
+    <section class="cuerpo">
+      <p class="section-label">Peso y cintura</p>
+      ${resumen}
+      <div class="cuerpo__form">
+        <div class="cuerpo__campo">
+          <label class="field__label" for="f-cuerpo-fecha"><span>Día</span></label>
+          <input class="picker__search" id="f-cuerpo-fecha" type="date" value="${esc(hoy)}" max="${esc(hoy)}" />
+        </div>
+        <div class="cuerpo__campo">
+          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span></label>
+          <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1"
+            placeholder="${deHoy && deHoy.peso != null ? num1(deHoy.peso) : '—'}" />
+        </div>
+        <div class="cuerpo__campo">
+          <label class="field__label" for="f-cuerpo-cintura"><span>Cintura (cm)</span></label>
+          <input class="picker__search num" id="f-cuerpo-cintura" type="number" inputmode="decimal" step="0.1"
+            placeholder="${deHoy && deHoy.cintura != null ? num1(deHoy.cintura) : '—'}" />
+        </div>
+      </div>
+      <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>
+      ${filas ? `<p class="section-label">Últimas medidas</p>${filas}` : '<p class="backup-note">Apunta el peso cuando te peses y la cintura los miércoles. Con un dato por semana basta.</p>'}
     </section>`;
 }
 
@@ -931,6 +1039,12 @@ function textoError(err) {
 function mmssCorto(seg) { return seg == null ? '—' : mmss(seg); }
 
 function renderEstado() {
+  // Las medidas corporales se apuntan a mano y no dependen del Garmin:
+  // van arriba y se ven aunque intervals.icu no esté conectado.
+  return cuerpoHTML() + renderEstadoGarmin();
+}
+
+function renderEstadoGarmin() {
   if (typeof ICU === 'undefined') {
     return `<div class="backup-warn">⚠️ Falta subir <b>js/garmin.js</b> e <b>index.html</b> de la v20.</div>`;
   }
@@ -1279,6 +1393,12 @@ function handleClick(e) {
       state.detailGym = el.dataset.gym;
       render();
       break;
+    case 'cuerpo-save':
+      guardarCuerpo();
+      break;
+    case 'cuerpo-del':
+      borrarCuerpo(el.dataset.fecha);
+      break;
     case 'day-gym-open':
       state.gymPara = state.gymPara === el.dataset.fecha ? null : el.dataset.fecha;
       render();
@@ -1399,6 +1519,48 @@ async function saveEdit(id) {
   } catch (err) {
     console.error(err);
     toast('Error al guardar');
+  }
+}
+
+async function cargarCuerpo() {
+  try { state.cuerpo = await DB.cuerpoAll(); } catch (e) { console.warn('No se pudieron leer las medidas:', e); }
+}
+
+async function guardarCuerpo() {
+  const fecha = (document.getElementById('f-cuerpo-fecha') || {}).value || todayISO();
+  const peso = (document.getElementById('f-cuerpo-peso') || {}).value;
+  const cintura = (document.getElementById('f-cuerpo-cintura') || {}).value;
+  if (peso === '' && cintura === '') { toast('Pon el peso, la cintura o las dos'); return; }
+  // Avisa de un valor que casi seguro es un error de tecleo, pero no lo impide.
+  if (peso !== '' && (+peso < 30 || +peso > 250)) { toast('¿Seguro? ' + peso + ' kg'); return; }
+  if (cintura !== '' && (+cintura < 50 || +cintura > 200)) { toast('¿Seguro? ' + cintura + ' cm'); return; }
+  try {
+    await DB.cuerpoPut({
+      fecha,
+      ...(peso !== '' ? { peso } : {}),
+      ...(cintura !== '' ? { cintura } : {}),
+    });
+    await cargarCuerpo();
+    await render();
+    toast('Medida guardada ✓');
+    if (typeof Nube !== 'undefined' && Nube.activa && Nube.activa()) Nube.sincronizar();
+  } catch (e) {
+    console.error(e);
+    toast('No se pudo guardar');
+  }
+}
+
+async function borrarCuerpo(fecha) {
+  if (!fecha) return;
+  try {
+    await DB.cuerpoRemove(fecha);
+    await cargarCuerpo();
+    await render();
+    toast('Medida borrada ✓');
+    if (typeof Nube !== 'undefined' && Nube.activa && Nube.activa()) Nube.sincronizar();
+  } catch (e) {
+    console.error(e);
+    toast('No se pudo borrar');
   }
 }
 
@@ -1821,6 +1983,9 @@ function init() {
   state.gym = loadGym();
 
   render();
+
+  // Las medidas corporales se leen aparte: si hay alguna, se repinta.
+  cargarCuerpo().then(() => { if (state.cuerpo.length) render(); });
 
   // Correcciones de una sola vez: nombres antiguos de gimnasio y ejercicios que
   // quedaron en "Otros" teniendo un grupo claro.

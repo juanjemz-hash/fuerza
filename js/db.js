@@ -4,8 +4,9 @@
  * ------------------------------------------------------------------ */
 const DB = (() => {
   const DB_NAME = 'fuerza';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE = 'series';
+  const STORE_CUERPO = 'cuerpo';   // peso y cintura, un registro por día
 
   let _dbPromise = null;
 
@@ -19,6 +20,11 @@ const DB = (() => {
           const os = db.createObjectStore(STORE, { keyPath: 'id' });
           os.createIndex('ejercicio', 'ejercicio', { unique: false });
           os.createIndex('timestamp', 'timestamp', { unique: false });
+        }
+        // v2: medidas corporales. La fecha es la clave, así que volver a apuntar
+        // el mismo día corrige el dato en vez de duplicarlo.
+        if (!db.objectStoreNames.contains(STORE_CUERPO)) {
+          db.createObjectStore(STORE_CUERPO, { keyPath: 'fecha' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -192,6 +198,70 @@ const DB = (() => {
     return toUpdate.length;
   }
 
+  /* ---------------- medidas corporales (peso y cintura) ---------------- */
+
+  // Guarda o corrige las medidas de un día. Los campos vacíos se quitan, para
+  // que apuntar solo la cintura no borre el peso que ya hubiera.
+  async function cuerpoPut({ fecha, peso, cintura, nota }) {
+    const db = await open();
+    const previo = await cuerpoGet(fecha);
+    const reg = { fecha, ...(previo || {}) };
+    if (peso !== undefined) { if (peso === null || peso === '') delete reg.peso; else reg.peso = +peso; }
+    if (cintura !== undefined) { if (cintura === null || cintura === '') delete reg.cintura; else reg.cintura = +cintura; }
+    if (nota !== undefined) { if (!nota) delete reg.nota; else reg.nota = nota; }
+    reg.fecha = fecha;
+    // Un día sin ninguna medida no se guarda: se borra.
+    if (reg.peso === undefined && reg.cintura === undefined) return cuerpoRemove(fecha);
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_CUERPO, 'readwrite');
+      tx.objectStore(STORE_CUERPO).put(reg);
+      tx.oncomplete = () => resolve(reg);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function cuerpoGet(fecha) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction(STORE_CUERPO, 'readonly').objectStore(STORE_CUERPO).get(fecha);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // Todas las medidas, de la más reciente a la más antigua.
+  async function cuerpoAll() {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction(STORE_CUERPO, 'readonly').objectStore(STORE_CUERPO).getAll();
+      req.onsuccess = () => resolve((req.result || []).sort((a, b) => (a.fecha < b.fecha ? 1 : -1)));
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function cuerpoRemove(fecha) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_CUERPO, 'readwrite');
+      tx.objectStore(STORE_CUERPO).delete(fecha);
+      tx.oncomplete = () => resolve(null);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  // Para la copia en GitHub: una línea por día, de la más antigua a la más nueva.
+  async function exportCuerpo() {
+    const all = (await cuerpoAll()).slice().reverse();
+    const lineas = all.map((e) => {
+      const o = { fecha: e.fecha };
+      if (e.peso !== undefined) o.peso = e.peso;
+      if (e.cintura !== undefined) o.cintura = e.cintura;
+      if (e.nota) o.nota = e.nota;
+      return '  ' + JSON.stringify(o);
+    });
+    return '[\n' + lineas.join(',\n') + '\n]';
+  }
+
   // Renombra gimnasios ya guardados (p. ej. "Curro" -> "Torre Picasso"), para que
   // los días etiquetados con un nombre antiguo no se queden fuera de la lista.
   async function renombrarGyms(mapa) {
@@ -254,6 +324,7 @@ const DB = (() => {
     usedExercises, lastFor, historyFor,
     renameExercise, deleteExercise, regroupExercise, deleteDay,
     setDayGym, migrarGrupos, renombrarGyms,
+    cuerpoPut, cuerpoGet, cuerpoAll, cuerpoRemove, exportCuerpo,
     exportJSON, exportCSV, importJSON,
   };
 })();
