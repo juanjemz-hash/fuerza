@@ -297,6 +297,16 @@ body {
   font-size: 13px; color: var(--muted); font-weight: 600;
   margin: -8px 0 16px; text-align: center;
 }
+/* ---- Enlace al panel de progreso ---- */
+.panel-link {
+  display: block; margin-top: 26px; padding: var(--r-md) 15px;
+  background: var(--ink-2); border: 1px solid var(--gold-dim);
+  border-radius: var(--r-md); text-decoration: none;
+}
+.panel-link:active { opacity: 0.7; }
+.panel-link__tit { display: block; color: var(--gold); font-weight: 700; font-size: 14px; }
+.panel-link__sub { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; line-height: 1.4; }
+
 /* ---- Peso y cintura (pestaña Estado) ---- */
 .cuerpo { margin-bottom: 26px; }
 .cuerpo__linea {

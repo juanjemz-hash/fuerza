@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v28';
+const APP_VERSION = 'v29';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -1064,10 +1064,21 @@ function textoError(err) {
 
 function mmssCorto(seg) { return seg == null ? '—' : mmss(seg); }
 
+// Panel de progreso: vive fuera de la app, así que solo se enlaza.
+const PANEL_URL = 'https://claude.ai/artifact/SnqWppJTRaQ2mEDyiwJeQJ';
+
+function panelHTML() {
+  return `
+    <a class="panel-link" href="${PANEL_URL}" target="_blank" rel="noopener">
+      <span class="panel-link__tit">Progreso y objetivos ›</span>
+      <span class="panel-link__sub">e1RM por ejercicio, volumen semanal, fallos y recomposición</span>
+    </a>`;
+}
+
 function renderEstado() {
   // Las medidas corporales se apuntan a mano y no dependen del Garmin:
   // van arriba y se ven aunque intervals.icu no esté conectado.
-  return cuerpoHTML() + renderEstadoGarmin();
+  return cuerpoHTML() + renderEstadoGarmin() + panelHTML();
 }
 
 function renderEstadoGarmin() {
