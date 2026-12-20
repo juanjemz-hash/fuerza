@@ -192,6 +192,18 @@ const DB = (() => {
     return toUpdate.length;
   }
 
+  // Renombra gimnasios ya guardados (p. ej. "Curro" -> "Torre Picasso"), para que
+  // los días etiquetados con un nombre antiguo no se queden fuera de la lista.
+  async function renombrarGyms(mapa) {
+    const all = await getAll();
+    const toUpdate = all
+      .filter((e) => e.gym && mapa[e.gym])
+      .map((e) => ({ ...e, gym: mapa[e.gym] }));
+    if (!toUpdate.length) return 0;
+    await bulkPut(toUpdate);
+    return toUpdate.length;
+  }
+
   // Reasigna el grupo muscular de las series que quedaron en "Otros" (o sin grupo),
   // según un mapa ejercicio -> grupo. No toca las que ya tienen un grupo real.
   async function migrarGrupos(mapa) {
@@ -241,7 +253,7 @@ const DB = (() => {
     put, getAll, get, remove,
     usedExercises, lastFor, historyFor,
     renameExercise, deleteExercise, regroupExercise, deleteDay,
-    setDayGym, migrarGrupos,
+    setDayGym, migrarGrupos, renombrarGyms,
     exportJSON, exportCSV, importJSON,
   };
 })();

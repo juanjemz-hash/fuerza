@@ -3,11 +3,18 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v24';
+const APP_VERSION = 'v25';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
-const GIMNASIOS = ['Curro', 'Madrid Río', 'Sol', 'VivaGym'];
+const GIMNASIOS = ['Torre Picasso', 'Madrid Río', 'Sol', 'Embajadores', 'Córdoba'];
+
+// Nombres antiguos -> nuevos. Se corrigen una vez, al arrancar, para que los días
+// ya etiquetados no se queden fuera de la lista.
+const RENOMBRAR_GYM = {
+  'Curro': 'Torre Picasso',
+  'VivaGym': 'Embajadores',
+};
 
 // Ejercicios que quedaron en "Otros" y sí tienen grupo claro. Se corrige una vez,
 // al arrancar, sobre las series que estén en "Otros" o sin grupo.
@@ -1617,7 +1624,9 @@ function loadGym() {
     const raw = localStorage.getItem(GYM_KEY);
     if (!raw) return null;
     const g = JSON.parse(raw);
-    return (g && g.fecha === todayISO() && GIMNASIOS.includes(g.gym)) ? g.gym : null;
+    if (!g || g.fecha !== todayISO()) return null;
+    const gym = RENOMBRAR_GYM[g.gym] || g.gym;   // por si quedó un nombre antiguo
+    return GIMNASIOS.includes(gym) ? gym : null;
   } catch (e) { return null; }
 }
 function persistDraft() {
@@ -1704,13 +1713,25 @@ function init() {
 
   render();
 
-  // Corrige una vez los ejercicios que quedaron en "Otros" y sí tienen grupo claro.
-  DB.migrarGrupos(REAGRUPAR).then(async (n) => {
-    if (!n) return;
-    await ensureExerciseList();
-    await render();
-    toast(`${n} series reagrupadas ✓`);
-  }).catch((err) => console.warn('No se pudieron reagrupar:', err));
+  // Correcciones de una sola vez: nombres antiguos de gimnasio y ejercicios que
+  // quedaron en "Otros" teniendo un grupo claro.
+  (async () => {
+    try {
+      const renombrados = await DB.renombrarGyms(RENOMBRAR_GYM);
+      const reagrupados = await DB.migrarGrupos(REAGRUPAR);
+      if (!renombrados && !reagrupados) return;
+      if (renombrados) state.gym = RENOMBRAR_GYM[state.gym] || state.gym;
+      persistGym();
+      await ensureExerciseList();
+      await render();
+      const partes = [];
+      if (renombrados) partes.push(`${renombrados} series con el gimnasio renombrado`);
+      if (reagrupados) partes.push(`${reagrupados} series reagrupadas`);
+      toast(partes.join(' · ') + ' ✓');
+    } catch (err) {
+      console.warn('No se pudieron aplicar las correcciones:', err);
+    }
+  })();
 
   // Con la clave puesta, al abrir la app trae los datos del día y los tiempos de la última sesión.
   if (typeof ICU !== 'undefined' && ICU.key()) setTimeout(cargarEstado, 400);
