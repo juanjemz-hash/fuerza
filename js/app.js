@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v29';
+const APP_VERSION = 'v30';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -257,16 +257,30 @@ function lecturaCuerpo(lista) {
   const cinturas = lista.filter((e) => e.cintura != null).slice().reverse();
   const out = { pesos: pesos.length, cinturas: cinturas.length };
 
-  if (pesos.length >= 2) {
-    const ini = pesos[0], fin = pesos[pesos.length - 1];
-    const sem = semanasEntre(ini.fecha, fin.fecha);
-    if (sem >= 1) {
-      const ritmo = (fin.peso - ini.peso) / sem;
+  // El objetivo del bloque es sobre la MEDIA DE 7 DÍAS, no sobre lecturas sueltas:
+  // de un día a otro el peso se mueve más de un kilo por agua y comida, y comparar
+  // la primera con la última da ritmos absurdos. Se comparan dos ventanas de 7 días.
+  if (pesos.length) {
+    const hoy = todayISO();
+    const diasAtras = (f) => Math.round((new Date(hoy + 'T00:00:00') - new Date(f + 'T00:00:00')) / 86400000);
+    const v1 = pesos.filter((e) => diasAtras(e.fecha) < 7);
+    const v2 = pesos.filter((e) => diasAtras(e.fecha) >= 7 && diasAtras(e.fecha) < 14);
+    const media = (a) => a.reduce((s, e) => s + e.peso, 0) / a.length;
+    out.media7 = v1.length ? media(v1) : null;
+    out.n7 = v1.length;
+    out.n14 = v2.length;
+    if (v1.length >= 2 && v2.length >= 2) {
+      const ritmo = media(v1) - media(v2);     // una ventana por semana
       const [lo, hi] = OBJ_CUERPO.ritmo;
       out.ritmo = ritmo;
       out.ritmoClase = ritmo > hi ? 'rojo' : ritmo < lo ? 'gris' : 'verde';
       out.ritmoTxt = ritmo > hi ? 'subiendo rápido' : ritmo < lo ? 'por debajo del objetivo' : 'en el corredor';
-      out.pesoIni = ini; out.pesoFin = fin; out.semanas = sem;
+      out.media14 = media(v2);
+    } else {
+      // Con una sola ventana no hay ritmo que calcular. Se dice, no se insinúa.
+      out.faltan = v1.length < 2
+        ? 'Con ' + v1.length + (v1.length === 1 ? ' pesada' : ' pesadas') + ' esta semana no hay media. Apunta dos o tres.'
+        : 'Ya hay media de esta semana (' + num1(media(v1)) + ' kg). El ritmo sale cuando haya otras dos pesadas la semana que viene.';
     }
   }
   if (cinturas.length) {
@@ -309,12 +323,12 @@ function cuerpoHTML() {
   if (l.ritmo !== undefined) {
     resumen += `
       <div class="cuerpo__linea cuerpo__linea--${l.ritmoClase}">
-        <b class="num">${num1(l.pesoIni.peso)} → ${num1(l.pesoFin.peso)} kg</b>
-        en ${num1(l.semanas)} semanas · <b class="num">${l.ritmo >= 0 ? '+' : ''}${num1(l.ritmo)} kg/semana</b>
-        <span>${l.ritmoTxt} (objetivo ${num1(OBJ_CUERPO.ritmo[0])}–${num1(OBJ_CUERPO.ritmo[1])})</span>
+        <b class="num">${num1(l.media14)} → ${num1(l.media7)} kg</b>
+        de media · <b class="num">${l.ritmo >= 0 ? '+' : ''}${num1(l.ritmo)} kg/semana</b>
+        <span>${l.ritmoTxt} (objetivo ${num1(OBJ_CUERPO.ritmo[0])}–${num1(OBJ_CUERPO.ritmo[1])}) · medias de 7 días, ${l.n14} y ${l.n7} pesadas</span>
       </div>`;
-  } else if (l.pesos === 1) {
-    resumen += `<div class="cuerpo__linea cuerpo__linea--gris">Un solo peso apuntado. Con el segundo, a una semana vista, ya se puede leer el ritmo.</div>`;
+  } else if (l.faltan) {
+    resumen += `<div class="cuerpo__linea cuerpo__linea--gris">${l.faltan}</div>`;
   }
   if (l.cintura) {
     resumen += `
@@ -1078,7 +1092,8 @@ function panelHTML() {
 function renderEstado() {
   // Las medidas corporales se apuntan a mano y no dependen del Garmin:
   // van arriba y se ven aunque intervals.icu no esté conectado.
-  return cuerpoHTML() + renderEstadoGarmin() + panelHTML();
+  // Peso y cintura van debajo de la recuperación: se consultan menos a diario.
+  return renderEstadoGarmin() + cuerpoHTML() + panelHTML();
 }
 
 function renderEstadoGarmin() {
