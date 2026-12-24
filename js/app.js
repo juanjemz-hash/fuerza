@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v31';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -83,6 +83,7 @@ const state = {
   gym: null,             // gimnasio de la sesión de hoy; se pega a todas las series del día
   detailGym: null,       // filtro de gimnasio dentro de la ficha de un ejercicio
   gymPara: null,         // fecha del día del historial cuyo selector de gimnasio está abierto
+  fatiga: null,          // 1-5 marcado para el primer ejercicio del día
   cuerpo: [],            // medidas corporales (peso y cintura), de la más reciente a la más antigua
 };
 
@@ -179,6 +180,16 @@ const OBJ_CUERPO = {
   cinturaTope: 87,       // cm: condición de parada del bloque
 };
 
+// Mesociclo en curso: semanas de lunes a domingo y la escalera de RIR del bloque.
+// Al abrir el siguiente mesociclo se cambia el inicio y el nombre.
+const MESOCICLO = {
+  nombre: 'M1',
+  inicio: '2026-12-21',
+  rir: [3, 2, 2, 1, null],   // null = semana de descarga: mitad de series
+  diasPlan: 5,               // días de entreno por semana
+  descansosMin: 2,
+};
+
 const PRIORITARIOS = ['Pecho', 'Hombro', 'Bíceps', 'Tríceps'];
 const TOPE_SESION = 10;   // series directas por músculo en una sesión
 
@@ -210,6 +221,28 @@ function seriesPorGrupo(all, desde, hasta) {
 // Ejercicios llevados a fallo hoy (RIR 0). La regla permite uno, el primero.
 function fallosHoy(all) {
   return all.filter((e) => e.fecha === todayISO() && e.rir === 0);
+}
+
+// En qué semana del mesociclo estamos y qué RIR toca. null fuera del mesociclo.
+function semanaMeso(fecha = todayISO()) {
+  const ini = lunesDe(MESOCICLO.inicio);
+  const n = Math.floor((new Date(lunesDe(fecha) + 'T00:00:00') - new Date(ini + 'T00:00:00')) / 604800000) + 1;
+  if (n < 1 || n > MESOCICLO.rir.length) return null;
+  return { n, total: MESOCICLO.rir.length, rir: MESOCICLO.rir[n - 1], descarga: MESOCICLO.rir[n - 1] === null };
+}
+
+// Días entrenados en la semana en curso y descansos que quedan.
+function semanaEntrenos(all) {
+  const desde = lunesDe(todayISO());
+  const dias = new Set(all.filter((e) => e.fecha >= desde).map((e) => e.fecha));
+  const quedan = 7 - dias.size;
+  return { dias: dias.size, plan: MESOCICLO.diasPlan, quedan, apretado: quedan < MESOCICLO.descansosMin };
+}
+
+// La fatiga se apunta una vez al día, en el primer ejercicio.
+function fatigaHoy(all) {
+  const e = all.find((x) => x.fecha === todayISO() && x.fatiga != null);
+  return e ? +e.fatiga : null;
 }
 
 function luzDe(n, [lo, hi]) {
@@ -379,6 +412,35 @@ function cuerpoHTML() {
         ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde intervals.icu' : ''}</p>${filas}`
         : '<p class="backup-note">La cintura, a mano los miércoles. El peso llega solo si la báscula alcanza intervals.icu; si no, apúntalo aquí. Con un dato por semana basta.</p>'}
     </section>`;
+}
+
+// Barra del mesociclo: en qué semana vas, qué RIR toca y cómo van los descansos.
+function mesoHTML(todo) {
+  const s = semanaMeso();
+  if (!s) {
+    return `<div class="meso"><span class="meso__fin">Mesociclo terminado · pide el siguiente</span></div>`;
+  }
+  const w = semanaEntrenos(todo);
+  const rirTxt = s.descarga
+    ? '<b class="meso__rir meso__rir--descarga">descarga · mitad de series</b>'
+    : `RIR objetivo <b class="meso__rir">${s.rir}</b>`;
+  return `
+    <div class="meso">
+      <span class="meso__sem">${esc(MESOCICLO.nombre)} · semana ${s.n} de ${s.total}</span>
+      <span class="meso__sep">·</span>
+      <span>${rirTxt}</span>
+      <span class="meso__dias${w.apretado ? ' meso__dias--apretado' : ''}">${w.dias}/${w.plan} días${
+        w.quedan <= 2 ? ` · ${w.quedan} sin entrenar` : ''}</span>
+    </div>`;
+}
+
+// Cómo llega hoy, de 1 a 5. Solo se pregunta en el primer ejercicio del día.
+function fatigaHTML(valor) {
+  const etiq = ['', 'fatal', 'justo', 'normal', 'bien', 'pleno'];
+  return [1, 2, 3, 4, 5].map((v) => `
+    <button class="fat__opt${valor === v ? ' is-active' : ''}" data-action="fatiga-pick" data-fatiga="${v}">
+      <span class="fat__num num">${v}</span><span class="fat__lab">${etiq[v]}</span>
+    </button>`).join('');
 }
 
 function gymBarHTML(selected, action, extra = '') {
@@ -576,9 +638,11 @@ function readForm() {
 }
 
 async function renderLog() {
+  const todo = await DB.getAll();
   if (!state.selectedExercise) {
     await ensureExerciseList();
     return `
+      ${mesoHTML(todo)}
       <p class="section-label">¿Dónde entrenas hoy?</p>
       <div class="groupbar" id="pick-gymbar">${gymBarHTML(state.gym, 'gym-pick')}</div>
       <p class="section-label">Registrar serie</p>
@@ -590,7 +654,6 @@ async function renderLog() {
   }
 
   const name = state.selectedExercise;
-  const todo = await DB.getAll();
   const histTodo = todo.filter((e) => e.ejercicio === name);
   // Comparar solo contra el mismo gimnasio: la misma etiqueta en otro sitio es otra máquina.
   const mismoGym = state.gym ? histTodo.filter((e) => e.gym === state.gym) : [];
@@ -650,6 +713,17 @@ async function renderLog() {
       <span class="volchip__txt volchip__txt--${luzSem.clase}">${luzSem.txt}</span>
     </div>`;
 
+  // La fatiga se pregunta una sola vez al día, antes de la primera serie.
+  const yaHoy = todo.some((e) => e.fecha === todayISO());
+  const fatYa = fatigaHoy(todo);
+  // Ya empezado el día sin apuntarla: no se pregunta a mitad de sesión.
+  const fatigaCampo = (yaHoy && fatYa == null) ? '' : (fatYa != null ? `
+    <div class="fat fat--hecho">Hoy llegabas <b>${fatYa}/5</b></div>` : `
+    <div class="fat">
+      <div class="fat__tit">¿Cómo llegas hoy?</div>
+      <div class="fat__ops" id="f-fatiga">${fatigaHTML(state.fatiga)}</div>
+    </div>`);
+
   // Fallos del día. La regla: RIR 0 solo en el primer ejercicio.
   const fallos = fallosHoy(todo);
   const yaFalloEste = fallos.some((e) => e.ejercicio === name);
@@ -664,6 +738,8 @@ async function renderLog() {
     <button class="log__back" data-action="back-to-picker">‹ Cambiar ejercicio</button>
     <h1 class="log__title">${state.usedSet.has(name) ? esc(name) : 'Nuevo ejercicio'}</h1>
     <div class="groupbar groupbar--sub" id="f-gym">${gymBarHTML(state.gym, 'gym-pick')}</div>
+    ${mesoHTML(todo)}
+    ${fatigaCampo}
     ${volChip}
     ${card}
     ${!state.usedSet.has(name) ? `
@@ -1266,6 +1342,8 @@ async function saveSet() {
 
   if (!name) { toast('Ponle nombre al ejercicio'); return; }
   if (!state.gym) { toast('Marca primero el gimnasio'); return; }
+  // La fatiga se guarda una sola vez al día, con el primer ejercicio.
+  const guardaFatiga = state.fatiga != null && fatigaHoy(await DB.getAll()) == null;
   if (sets.every((s) => s === null)) {
     toast('Añade al menos la serie 1');
     return;
@@ -1278,6 +1356,7 @@ async function saveSet() {
     ejercicio: name,
     grupo,
     gym: state.gym,
+    ...(guardaFatiga ? { fatiga: state.fatiga } : {}),
     peso,
     sets,
     rir,
@@ -1349,6 +1428,14 @@ function handleClick(e) {
       document.querySelectorAll('#f-rir .rir__opt').forEach((o) => o.classList.remove('is-active'));
       if (!wasActive) el.classList.add('is-active'); // segundo toque = deseleccionar
       captureDraft();
+      // Avisa si el RIR marcado queda por debajo del objetivo de la semana.
+      if (!wasActive) {
+        const sm = semanaMeso();
+        const v = +el.dataset.rir;
+        if (sm && !sm.descarga && v < sm.rir) {
+          toast(`⚠ Semana ${sm.n}: el objetivo es RIR ${sm.rir}, no ${v === 4 ? '4+' : v}`);
+        }
+      }
       // Avisa en el momento de marcar fallo si hoy ya se ha ido a fallo en otro ejercicio.
       if (!wasActive && el.dataset.rir === '0') {
         DB.getAll().then((all) => {
@@ -1445,6 +1532,14 @@ function handleClick(e) {
       state.detailGym = el.dataset.gym;
       render();
       break;
+    case 'fatiga-pick': {
+      const v = +el.dataset.fatiga;
+      state.fatiga = state.fatiga === v ? null : v;
+      document.querySelectorAll('#f-fatiga .fat__opt').forEach((o) => {
+        o.classList.toggle('is-active', +o.dataset.fatiga === state.fatiga);
+      });
+      break;
+    }
     case 'cuerpo-save':
       guardarCuerpo();
       break;

@@ -119,6 +119,7 @@ const DB = (() => {
       o.sets = sets;
       if (e.rir !== null && e.rir !== undefined) o.rir = e.rir;
       if (e.gym) o.gym = e.gym;
+      if (e.fatiga != null) o.fatiga = e.fatiga;
       const desc = e.descansos || [];
       if (desc.some((s) => s > 0)) o.descansos = desc;
       if (e.durSeries && e.durSeries.length) o.durSeries = e.durSeries;
@@ -132,7 +133,7 @@ const DB = (() => {
   async function exportCSV() {
     const all = await getAll();
     const head = ['fecha', 'gimnasio', 'ejercicio', 'grupo', 'peso', 's1', 's2', 's3', 's4', 's5', 's6',
-      'rir', 'volumen', 'e1rm', 'descanso_medio_seg', 'molestias', 'nota'];
+      'rir', 'volumen', 'e1rm', 'descanso_medio_seg', 'fatiga', 'molestias', 'nota'];
     const esc = (v) => {
       const s = (v ?? '') + '';
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -148,7 +149,7 @@ const DB = (() => {
         e.fecha, e.gym ?? '', e.ejercicio, e.grupo ?? '', e.peso,
         e.sets?.[0] ?? '', e.sets?.[1] ?? '', e.sets?.[2] ?? '', e.sets?.[3] ?? '',
         e.sets?.[4] ?? '', e.sets?.[5] ?? '',
-        e.rir ?? '', vol, e1, dm, e.molestias ?? '', e.nota ?? '',
+        e.rir ?? '', vol, e1, dm, e.fatiga ?? '', e.molestias ?? '', e.nota ?? '',
       ].map(esc).join(',');
     });
     return [head.join(','), ...rows].join('\n');

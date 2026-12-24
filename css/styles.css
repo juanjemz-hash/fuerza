@@ -364,6 +364,39 @@ body {
 .sem__luz--rojo  { color: var(--danger); }
 .sem__luz--gris  { color: var(--muted); }
 
+/* ---- Barra del mesociclo ---- */
+.meso {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+  font-size: 11px; color: var(--muted); margin-bottom: 10px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line);
+}
+.meso__sem { font-weight: 700; color: var(--paper); }
+.meso__sep { opacity: 0.5; }
+.meso__rir { color: var(--gold); font-size: 13px; font-weight: 700; }
+.meso__rir--descarga { color: var(--good); font-size: 11px; }
+.meso__dias { margin-left: auto; font-variant-numeric: tabular-nums; }
+.meso__dias--apretado { color: var(--danger); font-weight: 700; }
+.meso__fin { color: var(--gold-dim); font-weight: 600; }
+
+/* ---- Cómo llega hoy (1-5), solo en el primer ejercicio del día ---- */
+.fat { margin-bottom: 12px; }
+.fat__tit { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.fat__ops { display: flex; gap: 6px; }
+.fat__opt {
+  flex: 1; min-width: 0; background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--r-sm); padding: 7px 2px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+.fat__opt.is-active { border-color: var(--gold); background: var(--gold-soft); }
+.fat__num { font-size: 15px; font-weight: 700; color: var(--paper); }
+.fat__opt.is-active .fat__num { color: var(--gold); }
+.fat__lab { font-size: 9px; color: var(--muted); }
+.fat--hecho {
+  font-size: 12px; color: var(--muted); background: var(--ink-2);
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 12px;
+}
+.fat--hecho b { color: var(--paper); }
+
 /* ---- Chip de volumen del grupo, en la pantalla de registrar ---- */
 .volchip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
