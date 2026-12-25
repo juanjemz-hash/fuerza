@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -238,20 +238,21 @@ function yaHechoHoy(all, nombre, fecha = todayISO()) {
   return all.some((e) => e.fecha === fecha && e.ejercicio === nombre);
 }
 
-// LIMITACIONES ACTIVAS del proyecto. Ojo con los nombres: "Leg curl" lleva la
-// palabra curl y es femoral, y "Press banca barra" lleva barra y no esta vetado.
-// Por eso el veto del codo pide curl o antebrazo Y barra, descartando las de pierna.
-const VETO_CODO = /^(?!.*\bleg\b)(?=.*(curl|antebraz|muñec))(?=.*(barra\s*z|barra\s*recta|barra\b)).*/i;
+// LIMITACIONES ACTIVAS del proyecto.
+// CODO DERECHO: alta medica, confirmada por Juan el 25-dic-2026. El veto de
+// curl con barra recta o Z, supinacion/pronacion cargada y antebrazo directo
+// queda LEVANTADO. Se deja el patron escrito y desactivado por si hubiera que
+// volver a ponerlo: basta con devolverlo a la lista de abajo.
+// const VETO_CODO = /^(?!.*\bleg\b)(?=.*(curl|antebraz|muñec))(?=.*(barra\s*z|barra\s*recta|barra\b)).*/i;
+//
+// HOMBRO: alta medica con indicacion de ir con cabeza, asi que esta sigue.
 const SIN_FALLO_HOMBRO = /press\s+hombro|press\s+militar|overhead/i;
 
 // 'veto' = prohibido hasta el alta medica. 'cuidado' = permitido pero nunca a fallo.
 function limitacionDe(nombre) {
   const n = nombre || '';
-  if (VETO_CODO.test(n)) {
-    return { tipo: 'veto', txt: 'Vetado por el codo derecho: nada de curl con barra recta ni Z, ni antebrazo directo, hasta que te den el alta.' };
-  }
   if (SIN_FALLO_HOMBRO.test(n)) {
-    return { tipo: 'cuidado', txt: 'Press por encima de la cabeza: <b>nunca a fallo</b>. Deja siempre una repeticion dentro.' };
+    return { tipo: 'cuidado', txt: 'Press por encima de la cabeza: <b>nunca a fallo</b>. Deja siempre una repetición dentro.' };
   }
   return null;
 }
