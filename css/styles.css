@@ -1,16 +1,19 @@
 :root {
-  --ink:      #16130E;
-  --ink-2:    #1F1B14;
-  --ink-3:    #2A2519;
-  --line:     #38321F;
-  --gold:     #E7A93C;
-  --gold-dim: #B98726;
-  --gold-soft: rgba(231, 169, 60, 0.14);
-  --paper:    #F3EEE3;
-  --muted:    #A79E8C;
-  --good:     #6DBE86;
-  --warn:     #E7A93C;
-  --danger:   #D8734F;
+  /* Paleta azul, pedida por Juan el 25-dic-2026: menos sala de estar y mas
+     gimnasio. El azul es el acento de la marca; verde, ambar y rojo quedan
+     reservados para el estado (en objetivo, ojo, fuera), nunca para adornar. */
+  --ink:      #0D1117;
+  --ink-2:    #141B24;
+  --ink-3:    #1C2733;
+  --line:     #2A3A4A;
+  --azul:     #4CA8FF;
+  --azul-dim: #2E7FD4;
+  --azul-soft: rgba(76, 168, 255, 0.14);
+  --paper:    #E9F0F7;
+  --muted:    #8A9BAC;
+  --good:     #4FC98A;
+  --warn:     #F0B341;
+  --danger:   #FF6F5B;
 
   --r-sm: 10px;
   --r-md: 14px;
@@ -55,7 +58,7 @@ body {
   z-index: 20;
 }
 .topbar__brand { display: flex; align-items: center; gap: 9px; }
-.topbar__logo { width: 30px; height: auto; color: var(--gold); display: block; }
+.topbar__logo { width: 30px; height: auto; color: var(--azul); display: block; }
 .topbar__name { font-weight: 800; letter-spacing: 0.18em; font-size: 15px; }
 .topbar__date { color: var(--muted); font-size: 13px; text-transform: capitalize; }
 
@@ -88,7 +91,7 @@ body {
   padding: 14px 16px;
   margin-bottom: 14px;
 }
-.picker__search:focus { outline: 2px solid var(--gold); outline-offset: 1px; border-color: transparent; }
+.picker__search:focus { outline: 2px solid var(--azul); outline-offset: 1px; border-color: transparent; }
 .picker__search::placeholder { color: var(--muted); }
 
 .groupbar {
@@ -104,7 +107,7 @@ body {
   transition: border-color .12s, color .12s, background .12s;
 }
 .groupchip:active { transform: scale(0.97); }
-.groupchip.is-active { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+.groupchip.is-active { background: var(--azul-soft); border-color: var(--azul); color: var(--azul); }
 .groupbar--sub { margin-top: -4px; }
 .groupbar--sub .groupchip { font-size: 12px; padding: 6px 12px; }
 
@@ -115,7 +118,7 @@ body {
   color: var(--muted); font-weight: 700;
 }
 .chips__label:first-child { margin-top: 0; }
-.btn-ghost--primary { border-color: var(--gold); color: var(--gold); }
+.btn-ghost--primary { border-color: var(--azul); color: var(--azul); }
 .lastcard--tap { cursor: pointer; }
 .lastcard--tap:active { background: var(--ink-3); }
 .chip {
@@ -130,8 +133,8 @@ body {
   transition: border-color .12s, background .12s;
 }
 .chip:active { transform: scale(0.97); }
-.chip--add { border-style: dashed; color: var(--gold); }
-.chip__recent { color: var(--gold-dim); font-size: 11px; margin-left: 5px; }
+.chip--add { border-style: dashed; color: var(--azul); }
+.chip__recent { color: var(--azul-dim); font-size: 11px; margin-left: 5px; }
 
 .picker__hint {
   color: var(--muted);
@@ -143,7 +146,7 @@ body {
 
 /* ---------- Logging form ---------- */
 .log__back {
-  background: none; border: none; color: var(--gold);
+  background: none; border: none; color: var(--azul);
   font-size: 15px; font-weight: 600; padding: 4px 0; cursor: pointer;
   display: inline-flex; align-items: center; gap: 4px; margin-bottom: 12px;
 }
@@ -153,7 +156,7 @@ body {
 .lastcard {
   background: linear-gradient(160deg, var(--ink-3), var(--ink-2));
   border: 1px solid var(--line);
-  border-left: 3px solid var(--gold);
+  border-left: 3px solid var(--azul);
   border-radius: var(--r-md);
   padding: 14px 16px;
   margin-bottom: 22px;
@@ -164,7 +167,7 @@ body {
 }
 .lastcard__label {
   font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--gold); font-weight: 700;
+  color: var(--azul); font-weight: 700;
 }
 .lastcard__date { color: var(--muted); font-size: 12px; }
 .lastcard__row { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
@@ -189,7 +192,7 @@ body {
   display: flex; align-items: baseline; justify-content: space-between;
   font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px;
 }
-.field__note { font-size: 11px; color: var(--gold-dim); font-weight: 500; }
+.field__note { font-size: 11px; color: var(--azul-dim); font-weight: 500; }
 
 /* Weight stepper */
 .weight { display: flex; align-items: stretch; gap: 10px; }
@@ -207,7 +210,7 @@ body {
   font-size: 30px; font-weight: 800;
   padding: 10px 6px; min-width: 0;
 }
-.weight__input:focus { outline: 2px solid var(--gold); outline-offset: 1px; border-color: transparent; }
+.weight__input:focus { outline: 2px solid var(--azul); outline-offset: 1px; border-color: transparent; }
 
 /* Sets */
 .sets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
@@ -220,7 +223,7 @@ body {
   font-size: 24px; font-weight: 700;
   padding: 12px 4px; min-width: 0;
 }
-.setcell__input:focus { outline: 2px solid var(--gold); outline-offset: 1px; border-color: transparent; }
+.setcell__input:focus { outline: 2px solid var(--azul); outline-offset: 1px; border-color: transparent; }
 .setcell__input::placeholder { color: var(--ink-3); }
 
 /* RIR selector */
@@ -232,7 +235,7 @@ body {
   position: relative; transition: border-color .12s;
 }
 .rir__opt:active { transform: scale(0.96); }
-.rir__opt.is-active { border-color: currentColor; background: var(--gold-soft); }
+.rir__opt.is-active { border-color: currentColor; background: var(--azul-soft); }
 .rir__opt small { display: block; font-size: 9px; font-weight: 600; letter-spacing: 0.03em; margin-top: 2px; }
 .rir__legend { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
 
@@ -244,18 +247,18 @@ body {
   font-size: 15px; font-family: var(--font);
   padding: 12px 14px; line-height: 1.4;
 }
-.textfield:focus { outline: 2px solid var(--gold); outline-offset: 1px; border-color: transparent; }
+.textfield:focus { outline: 2px solid var(--azul); outline-offset: 1px; border-color: transparent; }
 .textfield::placeholder { color: var(--muted); }
 
 /* Primary action */
 .btn-primary {
   width: 100%;
-  background: var(--gold); color: #211803;
+  background: var(--azul); color: #211803;
   border: none; border-radius: var(--r-md);
   font-size: 17px; font-weight: 800; letter-spacing: 0.01em;
   padding: 17px; cursor: pointer; margin-top: 6px;
 }
-.btn-primary:active { background: var(--gold-dim); }
+.btn-primary:active { background: var(--azul-dim); }
 .btn-primary:disabled { background: var(--ink-3); color: var(--muted); cursor: not-allowed; }
 
 /* ---------- History ---------- */
@@ -271,19 +274,19 @@ body {
 
 .backup-note {
   font-size: 12px; color: var(--muted); line-height: 1.5;
-  background: var(--gold-soft); border-radius: var(--r-sm);
+  background: var(--azul-soft); border-radius: var(--r-sm);
   padding: 10px 12px; margin-bottom: 20px;
 }
 .backup-warn {
   font-size: 13px; color: var(--paper); line-height: 1.5;
-  background: var(--gold-soft); border: 1px solid var(--gold); border-radius: var(--r-sm);
+  background: var(--azul-soft); border: 1px solid var(--azul); border-radius: var(--r-sm);
   padding: 12px 14px; margin-bottom: 16px;
 }
 
 .daygroup { margin-bottom: 22px; }
 .daygroup__head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  font-size: 13px; font-weight: 700; color: var(--gold);
+  font-size: 13px; font-weight: 700; color: var(--azul);
   text-transform: capitalize; letter-spacing: 0.02em;
   margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
 }
@@ -291,7 +294,7 @@ body {
   font-size: 12px; color: var(--muted); font-weight: 600;
   margin: -4px 0 10px; letter-spacing: 0.01em;
 }
-.entry__vol { color: var(--gold-dim); font-size: 12px; margin-left: 4px; }
+.entry__vol { color: var(--azul-dim); font-size: 12px; margin-left: 4px; }
 .entry__desc { color: var(--muted); font-size: 12px; margin-left: 4px; }
 .detail__vol {
   font-size: 13px; color: var(--muted); font-weight: 600;
@@ -300,50 +303,63 @@ body {
 /* ---- Enlace al panel de progreso ---- */
 .panel-link {
   display: block; margin-top: 26px; padding: var(--r-md) 15px;
-  background: var(--ink-2); border: 1px solid var(--gold-dim);
+  background: var(--ink-2); border: 1px solid var(--azul-dim);
   border-radius: var(--r-md); text-decoration: none;
 }
 .panel-link:active { opacity: 0.7; }
-.panel-link__tit { display: block; color: var(--gold); font-weight: 700; font-size: 14px; }
+.panel-link__tit { display: block; color: var(--azul); font-weight: 700; font-size: 14px; }
 .panel-link__sub { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; line-height: 1.4; }
 
 /* ---- Peso y cintura (pestaña Estado) ---- */
+/* ---- Peso y cintura ----
+   Dos números grandes, la tendencia dibujada y la barra de cintura. Las filas
+   de números decían lo mismo, pero había que leerlas una a una. */
 .cuerpo { margin-bottom: 26px; }
-.cuerpo__linea {
-  padding: 9px 12px; border-radius: var(--r-sm); margin-bottom: 8px;
-  font-size: 12px; line-height: 1.5; border: 1px solid var(--line);
-  background: var(--ink-2); color: var(--muted);
-}
-.cuerpo__linea b { color: var(--paper); font-size: 13px; }
-.cuerpo__linea span { display: block; margin-top: 2px; font-size: 11px; }
-.cuerpo__linea--verde { border-color: var(--good); }
-.cuerpo__linea--verde b { color: var(--good); }
-.cuerpo__linea--ambar { border-color: var(--gold-dim); }
-.cuerpo__linea--ambar b { color: var(--gold); }
-.cuerpo__linea--rojo { border-color: var(--danger); }
-.cuerpo__linea--rojo b { color: var(--danger); }
-.cuerpo__linea--gris b { color: var(--muted); }
 
-.cuerpo__form { display: flex; gap: 8px; margin: 12px 0 10px; }
-.cuerpo__campo { flex: 1; min-width: 0; }
-.cuerpo__campo .field__label { margin-bottom: 4px; }
-.cuerpo__campo input { width: 100%; }
-
-.cuerpo__fila {
-  display: grid; grid-template-columns: 1fr auto auto 28px; align-items: center;
-  gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line);
+.cuerpo__hero { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+.cuerpo__caja {
+  padding: 12px 14px; border-radius: var(--r-md);
+  background: var(--ink-2); border: 1px solid var(--line);
 }
-.cuerpo__fila:last-child { border-bottom: none; }
-.cuerpo__fecha { font-size: 12px; color: var(--muted); font-weight: 600; }
-.cuerpo__dato { font-size: 13px; font-weight: 700; color: var(--paper); text-align: right; }
-.cuerpo__delta { color: var(--muted); font-weight: 600; font-size: 10px; margin-left: 5px; }
-/* El cambio de una semana a la anterior, contra el objetivo de +0,1–0,2 kg. */
-.cuerpo__delta--verde { color: var(--good); }
-.cuerpo__delta--ambar { color: var(--warn); }
-.cuerpo__delta--rojo  { color: var(--danger); }
-.cuerpo__delta--gris  { color: var(--muted); }
-.cuerpo__auto { color: var(--gold-dim); font-size: 10px; margin-left: 4px; font-weight: 700; }
-.cuerpo__hueco { display: block; width: 28px; }
+.cuerpo__caja b { font-size: 28px; font-weight: 800; color: var(--paper); letter-spacing: -0.5px; }
+.cuerpo__u { font-size: 12px; font-weight: 700; color: var(--muted); margin-left: 3px; }
+.cuerpo__caja small {
+  display: block; margin-top: 3px; font-size: 10.5px; color: var(--muted); line-height: 1.35;
+}
+/* Verde, rojo y gris dicen el estado del ritmo; el azul es el color de la app. */
+.cuerpo__caja--verde { border-color: var(--good); }
+.cuerpo__caja--verde b { color: var(--good); }
+.cuerpo__caja--rojo { border-color: var(--danger); }
+.cuerpo__caja--rojo b { color: var(--danger); }
+.cuerpo__caja--gris b { color: var(--muted); }
+
+.cuerpo__graf { display: block; width: 100%; height: auto; margin: 4px 0 12px; }
+
+.cinta {
+  padding: 12px 14px; border-radius: var(--r-md);
+  background: var(--ink-2); border: 1px solid var(--line);
+}
+.cinta__top { display: flex; align-items: baseline; gap: 8px; }
+.cinta__tit {
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.6px;
+}
+.cinta__top b { font-size: 20px; font-weight: 800; color: var(--paper); margin-left: auto; }
+.cinta__hace { font-size: 10.5px; color: var(--muted); }
+.cinta__hace--ambar { color: var(--warn); font-weight: 700; }
+.cinta__hace--rojo { color: var(--danger); font-weight: 700; }
+/* La barra cubre los últimos 6 cm antes del tope: cuanto más a la derecha,
+   más cerca de cerrar el bloque. El borde rojo de la derecha es el tope. */
+.cinta__track {
+  position: relative; height: 8px; margin: 10px 0 6px; overflow: hidden;
+  border-radius: 999px; background: var(--ink-3); border-right: 3px solid var(--danger);
+}
+.cinta__fill { height: 100%; border-radius: 999px; background: var(--azul); }
+.cinta__fill--verde { background: var(--good); }
+.cinta__fill--ambar { background: var(--warn); }
+.cinta__fill--rojo { background: var(--danger); }
+.cinta__fill--gris { background: var(--line); }
+.cinta__pie { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); }
 
 /* ---- Semáforo de volumen semanal (arriba del historial) ---- */
 .sem { margin-bottom: 18px; }
@@ -353,7 +369,7 @@ body {
 }
 .sem__row:last-child { border-bottom: none; }
 .sem__name { font-size: 13px; font-weight: 600; color: var(--paper); }
-.sem__prio { color: var(--gold-dim); font-weight: 600; font-size: 10px; margin-left: 4px; }
+.sem__prio { color: var(--azul-dim); font-weight: 600; font-size: 10px; margin-left: 4px; }
 .sem__bar {
   height: 5px; border-radius: 3px; background: var(--ink-3);
   overflow: hidden; display: block;
@@ -377,11 +393,11 @@ body {
 }
 .meso__sem { font-weight: 700; color: var(--paper); }
 .meso__sep { opacity: 0.5; }
-.meso__rir { color: var(--gold); font-size: 13px; font-weight: 700; }
+.meso__rir { color: var(--azul); font-size: 13px; font-weight: 700; }
 .meso__rir--descarga { color: var(--good); font-size: 11px; }
 .meso__dias { margin-left: auto; font-variant-numeric: tabular-nums; }
 .meso__dias--apretado { color: var(--danger); font-weight: 700; }
-.meso__fin { color: var(--gold-dim); font-weight: 600; }
+.meso__fin { color: var(--azul-dim); font-weight: 600; }
 
 /* ---- Cómo llega hoy (1-5), solo en el primer ejercicio del día ---- */
 .fat { margin-bottom: 12px; }
@@ -392,9 +408,9 @@ body {
   border-radius: var(--r-sm); padding: 7px 2px; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; gap: 1px;
 }
-.fat__opt.is-active { border-color: var(--gold); background: var(--gold-soft); }
+.fat__opt.is-active { border-color: var(--azul); background: var(--azul-soft); }
 .fat__num { font-size: 15px; font-weight: 700; color: var(--paper); }
-.fat__opt.is-active .fat__num { color: var(--gold); }
+.fat__opt.is-active .fat__num { color: var(--azul); }
 .fat__lab { font-size: 9px; color: var(--muted); }
 .fat--hecho {
   font-size: 12px; color: var(--muted); background: var(--ink-2);
@@ -430,14 +446,14 @@ body {
   margin-top: 9px; padding: 9px 12px; border-radius: var(--r-sm);
   font-size: 12px; line-height: 1.45;
 }
-.fallos--ambar { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-dim); }
+.fallos--ambar { background: var(--azul-soft); color: var(--azul); border: 1px solid var(--azul-dim); }
 .fallos--rojo  { background: rgba(216, 115, 79, 0.14); color: var(--danger); border: 1px solid var(--danger); }
 .fallos b { font-weight: 700; }
 
 /* Gimnasio del día: etiqueta si está puesto, llamada a ponerlo si falta. */
 .daygroup__gym {
   background: none; border: none; cursor: pointer; padding: 0;
-  font: inherit; color: var(--gold-dim); font-weight: 700;
+  font: inherit; color: var(--azul-dim); font-weight: 700;
   letter-spacing: 0.01em;
 }
 .daygroup__gym--falta { color: var(--muted); opacity: 0.75; font-weight: 600; }
@@ -511,7 +527,7 @@ body {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   color: var(--muted); font-family: var(--font);
 }
-.tabbar__btn[aria-selected="true"] { color: var(--gold); }
+.tabbar__btn[aria-selected="true"] { color: var(--azul); }
 .tabbar__icon { font-size: 22px; line-height: 1; }
 .tabbar__label { font-size: 11px; font-weight: 600; }
 
@@ -532,7 +548,7 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
 .timer[hidden] { display: none; }
 .timer__fill {
   position: absolute; inset: 0 auto 0 0;
-  background: var(--gold-soft);
+  background: var(--azul-soft);
   width: 100%;
   transition: width .25s linear;
 }
@@ -551,13 +567,13 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
 .timer__time {
   flex: 1; text-align: center;
   background: none; border: none; cursor: pointer;
-  color: var(--gold); font-size: 26px; font-weight: 800;
+  color: var(--azul); font-size: 26px; font-weight: 800;
   letter-spacing: -0.01em; font-family: var(--font);
   padding: 0;
 }
 .timer__close { border-color: transparent; color: var(--muted); font-size: 15px; padding: 7px 8px; }
 .timer__aviso { font-size: 15px; padding: 7px 9px; }
-.timer__aviso--pedir { font-size: 12px; padding: 7px 11px; border-color: var(--gold); color: var(--gold); }
+.timer__aviso--pedir { font-size: 12px; padding: 7px 11px; border-color: var(--azul); color: var(--azul); }
 .timer.is-done .timer__fill { background: rgba(109,190,134,0.22); }
 .timer.is-done .timer__time { color: var(--good); }
 .timer.is-paused .timer__time { color: var(--muted); }
@@ -592,7 +608,7 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
   background: var(--ink-2);
 }
 .estado__veredicto--normal { border-color: var(--good); }
-.estado__veredicto--sin-fallo { border-color: var(--warn); background: var(--gold-soft); }
+.estado__veredicto--sin-fallo { border-color: var(--warn); background: var(--azul-soft); }
 .estado__veredicto--descanso { border-color: var(--danger); background: rgba(216, 115, 79, 0.12); }
 .estado__veredicto--pendiente { border-style: dashed; }
 .estado__titulo { font-size: 21px; font-weight: 800; margin-bottom: 4px; }
@@ -612,7 +628,7 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
 .estado__etq { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
 .estado__num { font-size: 20px; font-weight: 800; }
 .estado__num small { font-size: 12px; font-weight: 600; color: var(--muted); }
-.estado__ref { font-size: 11px; color: var(--gold-dim); }
+.estado__ref { font-size: 11px; color: var(--azul-dim); }
 .estado__pasos { margin: 0 0 16px 20px; font-size: 14px; line-height: 1.7; color: var(--paper); }
 .estado__reimportar { width: 100%; margin-top: 6px; }
 .estado__clave {

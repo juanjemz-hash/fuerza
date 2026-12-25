@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -331,49 +331,25 @@ function semaforoHTML(all) {
 /* ---------------------- medidas corporales ---------------------- */
 
 function num1(v) { return v == null ? '—' : String(+(+v).toFixed(1)).replace('.', ','); }
+// Igual, pero el decimal no se cae nunca: un ritmo de '+0' parece un error,
+// '+0,0' dice lo que es, que esa semana no se ha movido.
+function num1f(v) { return v == null ? '—' : (+v).toFixed(1).replace('.', ','); }
 
 function semanasEntre(a, b) { return (new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 604800000; }
 
-// Lectura del progreso: ¿el peso va dentro del corredor del bloque y la cintura
-// se acerca al tope? Devuelve null si aún no hay con qué comparar.
-function lecturaCuerpo(lista) {
-  const pesos = lista.filter((e) => e.peso != null).slice().reverse();     // antigua -> nueva
-  const cinturas = lista.filter((e) => e.cintura != null).slice().reverse();
-  const out = { pesos: pesos.length, cinturas: cinturas.length };
-
-  // El objetivo del bloque es sobre la MEDIA DE 7 DÍAS, no sobre lecturas sueltas:
-  // de un día a otro el peso se mueve más de un kilo por agua y comida, y comparar
-  // la primera con la última da ritmos absurdos. Se comparan dos ventanas de 7 días.
-  if (pesos.length) {
-    const hoy = todayISO();
-    const diasAtras = (f) => Math.round((new Date(hoy + 'T00:00:00') - new Date(f + 'T00:00:00')) / 86400000);
-    const v1 = pesos.filter((e) => diasAtras(e.fecha) < 7);
-    const v2 = pesos.filter((e) => diasAtras(e.fecha) >= 7 && diasAtras(e.fecha) < 14);
-    const media = (a) => a.reduce((s, e) => s + e.peso, 0) / a.length;
-    out.media7 = v1.length ? media(v1) : null;
-    out.n7 = v1.length;
-    out.n14 = v2.length;
-    if (v1.length >= 2 && v2.length >= 2) {
-      const ritmo = media(v1) - media(v2);     // una ventana por semana
-      const [lo, hi] = OBJ_CUERPO.ritmo;
-      out.ritmo = ritmo;
-      out.ritmoClase = ritmo > hi ? 'rojo' : ritmo < lo ? 'gris' : 'verde';
-      out.ritmoTxt = ritmo > hi ? 'subiendo rápido' : ritmo < lo ? 'por debajo del objetivo' : 'en el corredor';
-      out.media14 = media(v2);
-    } else {
-      // Con una sola ventana no hay ritmo que calcular. Se dice, no se insinúa.
-      out.faltan = v1.length < 2
-        ? 'Con ' + v1.length + (v1.length === 1 ? ' pesada' : ' pesadas') + ' esta semana no hay media. Apunta dos o tres.'
-        : 'Ya hay media de esta semana (' + num1(media(v1)) + ' kg). El ritmo sale cuando haya otras dos pesadas la semana que viene.';
-    }
-  }
-  if (cinturas.length) {
-    const ult = cinturas[cinturas.length - 1];
-    out.cintura = ult;
-    out.margen = +(OBJ_CUERPO.cinturaTope - ult.cintura).toFixed(1);
-    out.cinturaClase = out.margen <= 0 ? 'rojo' : out.margen <= 0.5 ? 'ambar' : 'verde';
-  }
-  return out;
+// Lectura de la cintura: es la medida que cierra el bloque de volumen, asi que
+// importan tres cosas, el valor, cuanto margen queda hasta el tope y hace cuanto
+// se midio. El peso NO se lee aqui: va por semanas, en semanasCuerpo().
+function lecturaCintura(lista) {
+  const ult = lista.find((e) => e.cintura != null) || null;
+  if (!ult) return { cintura: null };
+  const dias = Math.round((new Date(todayISO() + 'T00:00:00') - new Date(ult.fecha + 'T00:00:00')) / 86400000);
+  const margen = +(OBJ_CUERPO.cinturaTope - ult.cintura).toFixed(1);
+  return {
+    cintura: +ult.cintura, fecha: ult.fecha, dias, margen,
+    clase: margen <= 0 ? 'rojo' : margen <= 0.5 ? 'ambar' : 'verde',
+    vieja: dias >= 14 ? 'rojo' : dias >= 7 ? 'ambar' : '',
+  };
 }
 
 // Pesos que ya vienen de intervals.icu (de la báscula vía Salud, o de Garmin).
@@ -428,74 +404,98 @@ function semanasCuerpo(lista) {
     .sort((a, b) => (a.lunes < b.lunes ? 1 : -1));
 }
 
+// Grafica de las medias por semana. Las filas de numeros decian lo mismo, pero
+// habia que leerlas una a una: la tendencia solo se ve dibujada. Entra la semana
+// mas antigua primero y solo semanas con peso.
+function grafPeso(asc) {
+  const W = 320, H = 94, L = 8, R = 8, T = 22, B = 17;
+  const v = asc.map((w) => w.media);
+  const min = Math.min(...v), max = Math.max(...v);
+  const aire = Math.max((max - min) * 0.3, 0.35);     // nunca una linea pegada al borde
+  const lo = min - aire, hi = max + aire;
+  const px = (i) => L + (W - L - R) * (asc.length < 2 ? 0.5 : i / (asc.length - 1));
+  const py = (n) => T + (H - T - B) * (1 - (n - lo) / (hi - lo));
+  const pts = v.map((n, i) => [px(i), py(n)]);
+  const d = pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const ini = pts[0], fin = pts[pts.length - 1];
+  const rotulo = (p, n, anchor) => `<text x="${p[0].toFixed(1)}" y="${(p[1] - 8).toFixed(1)}"
+    text-anchor="${anchor}" font-size="12" font-weight="700" fill="var(--paper)">${num1(n)}</text>`;
+  const dia = (w, x, anchor) => `<text x="${x}" y="${H - 4}" text-anchor="${anchor}"
+    font-size="10" fill="var(--muted)">${fmtDate(w.lunes, { day: 'numeric', month: 'short' })}</text>`;
+  return `<svg class="cuerpo__graf" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="Media de peso por semana, de ${num1(v[0])} a ${num1(v[v.length - 1])} kilos"
+      xmlns="http://www.w3.org/2000/svg">
+    <polygon points="${ini[0].toFixed(1)},${H - B} ${d} ${fin[0].toFixed(1)},${H - B}" fill="var(--azul-soft)"/>
+    <polyline points="${d}" fill="none" stroke="var(--azul)" stroke-width="2"
+      stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.slice(0, -1).map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.5" fill="var(--azul-dim)"/>`).join('')}
+    <circle cx="${fin[0].toFixed(1)}" cy="${fin[1].toFixed(1)}" r="4.5" fill="var(--azul)" stroke="var(--ink-2)" stroke-width="2"/>
+    ${asc.length > 1 ? rotulo(ini, v[0], 'start') : ''}
+    ${rotulo(fin, v[v.length - 1], asc.length > 1 ? 'end' : 'middle')}
+    ${asc.length > 1 ? dia(asc[0], L, 'start') : ''}
+    ${dia(asc[asc.length - 1], W - R, asc.length > 1 ? 'end' : 'middle')}
+  </svg>`;
+}
+
 function cuerpoHTML() {
   const lista = serieCuerpo();
-  const hoy = todayISO();
-  const l = lecturaCuerpo(lista);
-  const nAuto = lista.filter((e) => e.pesoAuto).length;
-
-  // El peso llega solo desde Salud del iPhone, asi que su campo no esta a la vista.
-  // Solo aparece los dias que la cadena falla: sin el, la media de 7 dias se queda coja.
-
-  // La cintura no la trae nadie y el bloque se cierra al llegar a ella: hay que pedirla.
-  const ultCintura = lista.find((e) => e.cintura != null) || null;
-  const diasCintura = ultCintura
-    ? Math.round((new Date(hoy + 'T00:00:00') - new Date(ultCintura.fecha + 'T00:00:00')) / 86400000)
-    : null;
-  const avisoCintura = ultCintura == null
-    ? '<p class="cuerpo__linea cuerpo__linea--gris">Sin ninguna medida de cintura. Es la que cierra el bloque de volumen.</p>'
-    : diasCintura >= 7
-      ? `<p class="cuerpo__linea cuerpo__linea--${diasCintura >= 14 ? 'rojo' : 'ambar'}">Cintura: ${
-          num1(ultCintura.cintura)} cm hace ${diasCintura} días. Toca medirla (el bloque se cierra en ${
-          num1(OBJ_CUERPO.cinturaTope)} cm).</p>`
-      : '';
-
-  let resumen = '';
-  if (l.ritmo !== undefined) {
-    resumen += `
-      <div class="cuerpo__linea cuerpo__linea--${l.ritmoClase}">
-        <b class="num">${num1(l.media14)} → ${num1(l.media7)} kg</b>
-        de media · <b class="num">${l.ritmo >= 0 ? '+' : ''}${num1(l.ritmo)} kg/semana</b>
-        <span>${l.ritmoTxt} (objetivo ${num1(OBJ_CUERPO.ritmo[0])}–${num1(OBJ_CUERPO.ritmo[1])}) · medias de 7 días, ${l.n14} y ${l.n7} pesadas</span>
-      </div>`;
-  } else if (l.faltan) {
-    resumen += `<div class="cuerpo__linea cuerpo__linea--gris">${l.faltan}</div>`;
-  }
-  if (l.cintura) {
-    resumen += `
-      <div class="cuerpo__linea cuerpo__linea--${l.cinturaClase}">
-        <b class="num">${num1(l.cintura.cintura)} cm</b> de cintura
-        <span>${l.margen > 0 ? `quedan ${num1(l.margen)} cm hasta el tope de ${OBJ_CUERPO.cinturaTope}` : `has pasado el tope de ${OBJ_CUERPO.cinturaTope} cm: toca valorar definición`}</span>
-      </div>`;
-  }
-
-  const sem = semanasCuerpo(lista).slice(0, 8);
+  const sem = semanasCuerpo(lista);
+  const conPeso = sem.filter((w) => w.media != null);
+  const act = conPeso[0] || null;                      // semana mas reciente con peso
+  const prev = conPeso[1] || null;
   const [rLo, rHi] = OBJ_CUERPO.ritmo;
-  const filas = sem.map((w, i) => {
-    const prev = sem[i + 1];
-    const dP = (prev && w.media != null && prev.media != null) ? w.media - prev.media : null;
-    const clase = dP === null ? '' : dP > rHi ? 'rojo' : dP < rLo ? 'gris' : 'verde';
-    const dom = new Date(w.lunes + 'T00:00:00'); dom.setDate(dom.getDate() + 6);
-    const rango = fmtDate(w.lunes, { day: 'numeric' }) + '–' + fmtDate(todayISO(dom), { day: 'numeric', month: 'short' });
-    return `
-      <div class="cuerpo__fila">
-        <span class="cuerpo__fecha">${rango}</span>
-        <span class="cuerpo__dato num">${w.media != null ? num1(w.media) + ' kg' : '—'}${
-          w.n ? `<small class="cuerpo__auto" title="${w.n} ${w.n === 1 ? 'pesada' : 'pesadas'}">${w.n}</small>` : ''}${
-          dP !== null ? `<small class="cuerpo__delta cuerpo__delta--${clase}">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
-        <span class="cuerpo__dato num">${w.cintura != null ? num1(w.cintura) + ' cm' : '—'}</span>
-      </div>`;
-  }).join('');
 
+  // Entre dos semanas puede haber saltos: el ritmo se reparte entre las semanas
+  // que las separan, no se canta como si fuera de una a la siguiente.
+  const salto = prev ? Math.max(1, Math.round(semanasEntre(prev.lunes, act.lunes))) : 0;
+  const ritmo = prev ? (act.media - prev.media) / salto : null;
+  const rClase = ritmo === null ? 'gris' : ritmo > rHi ? 'rojo' : ritmo < rLo ? 'gris' : 'verde';
+
+  const hero = `
+    <div class="cuerpo__hero">
+      <div class="cuerpo__caja">
+        <b class="num">${act ? num1(act.media) : '—'}</b><span class="cuerpo__u">kg</span>
+        <small>${act
+          ? 'media de la semana · ' + act.n + (act.n === 1 ? ' pesada' : ' pesadas')
+          : 'aún sin pesarte'}</small>
+      </div>
+      <div class="cuerpo__caja cuerpo__caja--${rClase}">
+        <b class="num">${ritmo === null ? '—' : (ritmo >= 0 ? '+' : '') + num1f(ritmo)}</b><span class="cuerpo__u">kg/sem</span>
+        <small>${ritmo === null ? 'sale con otra semana' : 'objetivo +' + num1f(rLo) + ' a +' + num1f(rHi)}</small>
+      </div>
+    </div>`;
+
+  // Cintura: barra de los ultimos 6 cm antes del tope. Cuanto mas a la derecha,
+  // mas cerca de cerrar el bloque.
+  const c = lecturaCintura(lista);
+  const piso = OBJ_CUERPO.cinturaTope - 6;
+  const pct = c.cintura == null ? 0
+    : Math.max(4, Math.min(100, ((c.cintura - piso) / (OBJ_CUERPO.cinturaTope - piso)) * 100));
+  const cinta = `
+    <div class="cinta">
+      <div class="cinta__top">
+        <span class="cinta__tit">Cintura</span>
+        <b class="num">${c.cintura == null ? '—' : num1(c.cintura) + ' cm'}</b>
+        ${c.cintura == null ? '' : `<small class="cinta__hace${c.vieja ? ' cinta__hace--' + c.vieja : ''}">${
+          c.dias === 0 ? 'hoy' : c.dias === 1 ? 'ayer' : 'hace ' + c.dias + ' días'}</small>`}
+      </div>
+      <div class="cinta__track">
+        <div class="cinta__fill cinta__fill--${c.cintura == null ? 'gris' : c.clase}" style="width:${num1(pct).replace(',', '.')}%"></div>
+      </div>
+      <div class="cinta__pie">
+        <span>${c.cintura == null ? 'sin medir' : c.margen > 0 ? 'quedan ' + num1f(c.margen) + ' cm' : 'pasado el tope'}</span>
+        <span>tope ${num1(OBJ_CUERPO.cinturaTope)}</span>
+      </div>
+    </div>`;
+
+  // Peso y cintura son dos cadenas distintas y una puede llegar sin la otra:
+  // con cintura y sin pesarse, la barra tiene que salir igual.
+  const hay = act || c.cintura != null;
   return `
     <section class="cuerpo">
       <p class="section-label">Peso y cintura</p>
-      ${resumen}
-      ${avisoCintura}
-      ${filas
-        ? `<p class="section-label">Media por semana${nAuto ? ' · el número pequeño son las pesadas' : ''}</p>${filas}
-           <p class="backup-note">Todo llega de Salud del iPhone: la báscula manda el peso y la cintura la apuntas allí. Aquí no se mete nada a mano.</p>`
-        : '<p class="backup-note">Todavía no ha llegado ninguna medida. El peso lo manda la báscula a Salud del iPhone, y la cintura la apuntas tú en Salud; de ahí las recoge esta pantalla.</p>'}
+      ${hay ? (act ? hero + grafPeso(conPeso.slice(0, 10).reverse()) : '') + cinta
+        : '<p class="backup-note">Aún no ha llegado ninguna medida.</p>'}
     </section>`;
 }
 
@@ -582,9 +582,9 @@ function sparkline(values) {
   const d = pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ');
   const last = pts[pts.length - 1];
   return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-    <polyline points="${d}" fill="none" stroke="var(--gold)" stroke-width="1.5"
+    <polyline points="${d}" fill="none" stroke="var(--azul)" stroke-width="1.5"
       stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.5" fill="var(--gold)"
+    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.5" fill="var(--azul)"
       vector-effect="non-scaling-stroke"/>
   </svg>`;
 }
@@ -1911,7 +1911,7 @@ function buildRenameList() {
         <div class="entry__name">${esc(n)}</div>
         <div class="entry__meta">${esc(d.grupos[n] || 'Otros')} · ${d.uso[n]} ${d.uso[n] === 1 ? 'serie' : 'series'}</div>
       </div>
-      <span class="entry__rir" style="color:var(--gold)">Fusionar</span>
+      <span class="entry__rir" style="color:var(--azul)">Fusionar</span>
     </div>`).join('');
 }
 
