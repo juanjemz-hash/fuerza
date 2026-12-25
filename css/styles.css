@@ -414,8 +414,11 @@ body {
 .volchip__dato--gris  b { color: var(--muted); }
 .volchip__txt { margin-left: auto; font-weight: 700; font-size: 11px; }
 .volchip__txt--verde { color: var(--good); }
+.volchip__txt--ambar { color: var(--warn); }
 .volchip__txt--rojo  { color: var(--danger); }
 .volchip__txt--gris  { color: var(--muted); }
+/* El chip de la sesión entera (regla 6) va pegado al del grupo, más discreto. */
+.volchip--sesion { margin-top: -6px; background: transparent; border-style: dashed; }
 
 /* ---- Aviso de fallos del día, junto al selector de RIR ---- */
 .fallos {

@@ -143,8 +143,12 @@ const DB = (() => {
       const vol = Math.round((+e.peso || 0) * reps) || '';
       const d = (e.descansos || []).filter((s) => s > 0);
       const dm = d.length ? Math.round(d.reduce((a, b) => a + b, 0) / d.length) : '';
+      // Misma formula que e1rmDe en app.js: carga x (1 + (reps + RIR)/30).
+      // Ver claude/resumen-semanal-formato.md. Si se cambia aqui, cambiar alli.
       const mejor = Math.max(0, ...(e.sets || []).map((s) => s || 0));
-      const e1 = +e.peso > 0 && mejor > 0 ? Math.round(+e.peso * (1 + mejor / 30) * 10) / 10 : '';
+      const rirE = e.rir == null ? 0 : +e.rir;
+      const e1 = +e.peso > 0 && mejor > 0
+        ? Math.round(+e.peso * (1 + (mejor + rirE) / 30) * 10) / 10 : '';
       return [
         e.fecha, e.gym ?? '', e.ejercicio, e.grupo ?? '', e.peso,
         e.sets?.[0] ?? '', e.sets?.[1] ?? '', e.sets?.[2] ?? '', e.sets?.[3] ?? '',

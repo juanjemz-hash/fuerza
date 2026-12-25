@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -150,10 +150,14 @@ function fmtVol(kg) {
 function pesoStr(p) { return +p > 0 ? `${+p} kg` : 'Peso corporal'; }
 
 // 1RM estimado (Epley) a partir de la mejor serie. Sin carga no tiene sentido.
+// e1RM = carga x (1 + (reps + RIR)/30), segun claude/resumen-semanal-formato.md.
+// NO es Epley a secas: el RIR cuenta. Una serie a RIR 3 vale lo que una de 3 reps mas.
+// Sin RIR apuntado se cuenta 0, asi que el valor es un suelo, no una estimacion.
 function e1rmDe(e) {
   const mejor = Math.max(0, ...(e.sets || []).map((s) => s || 0));
   if (!(+e.peso > 0) || !mejor) return null;
-  return Math.round(+e.peso * (1 + mejor / 30) * 10) / 10;
+  const rir = e.rir == null ? 0 : +e.rir;
+  return Math.round(+e.peso * (1 + (mejor + rir) / 30) * 10) / 10;
 }
 
 function fmtE1rm(v) { return v == null ? '—' : String(+v.toFixed(1)).replace('.', ',') + ' kg'; }
@@ -192,6 +196,7 @@ const MESOCICLO = {
 
 const PRIORITARIOS = ['Pecho', 'Hombro', 'Bíceps', 'Tríceps'];
 const TOPE_SESION = 10;   // series directas por músculo en una sesión
+const TOPE_DIA = [18, 20]; // regla 6: series de la sesión entera. Nada de añadidos al final
 
 function objetivoDe(grupo) { return PRIORITARIOS.includes(grupo) ? [14, 18] : [8, 12]; }
 
@@ -221,6 +226,51 @@ function seriesPorGrupo(all, desde, hasta) {
 // Ejercicios llevados a fallo hoy (RIR 0). La regla permite uno, el primero.
 function fallosHoy(all) {
   return all.filter((e) => e.fecha === todayISO() && e.rir === 0);
+}
+
+// Regla 6: tope de series de la sesion entera, no solo por musculo.
+function seriesSesion(all, fecha = todayISO()) {
+  return all.reduce((a, e) => a + (e.fecha === fecha ? seriesDe(e) : 0), 0);
+}
+
+// Regla 7: el mismo gesto no se repite en una sesion; el volumen se reparte entre dias.
+function yaHechoHoy(all, nombre, fecha = todayISO()) {
+  return all.some((e) => e.fecha === fecha && e.ejercicio === nombre);
+}
+
+// LIMITACIONES ACTIVAS del proyecto. Ojo con los nombres: "Leg curl" lleva la
+// palabra curl y es femoral, y "Press banca barra" lleva barra y no esta vetado.
+// Por eso el veto del codo pide curl o antebrazo Y barra, descartando las de pierna.
+const VETO_CODO = /^(?!.*\bleg\b)(?=.*(curl|antebraz|muñec))(?=.*(barra\s*z|barra\s*recta|barra\b)).*/i;
+const SIN_FALLO_HOMBRO = /press\s+hombro|press\s+militar|overhead/i;
+
+// 'veto' = prohibido hasta el alta medica. 'cuidado' = permitido pero nunca a fallo.
+function limitacionDe(nombre) {
+  const n = nombre || '';
+  if (VETO_CODO.test(n)) {
+    return { tipo: 'veto', txt: 'Vetado por el codo derecho: nada de curl con barra recta ni Z, ni antebrazo directo, hasta que te den el alta.' };
+  }
+  if (SIN_FALLO_HOMBRO.test(n)) {
+    return { tipo: 'cuidado', txt: 'Press por encima de la cabeza: <b>nunca a fallo</b>. Deja siempre una repeticion dentro.' };
+  }
+  return null;
+}
+
+// Dos maquinas con el mismo nombre. Busca el hueco mas grande entre las cargas
+// del historial: si a los dos lados hay al menos 2 sesiones y la de arriba pesa
+// mas de 1,5 veces la de abajo, es otro aparato, no progresion.
+function dosMaquinas(hist) {
+  const pesos = hist.map((e) => +e.peso).filter((p) => p > 0).sort((a, b) => a - b);
+  if (pesos.length < 4) return null;
+  let corte = -1, mejor = 1.5;
+  for (let i = 1; i < pesos.length; i++) {
+    const r = pesos[i] / pesos[i - 1];
+    if (r > mejor && i >= 2 && pesos.length - i >= 2) { mejor = r; corte = i; }
+  }
+  if (corte < 0) return null;
+  const bajo = pesos.slice(0, corte), alto = pesos.slice(corte);
+  const media = (a) => Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10;
+  return { bajo: media(bajo), alto: media(alto), nBajo: bajo.length, nAlto: alto.length };
 }
 
 // En qué semana del mesociclo estamos y qué RIR toca. null fuera del mesociclo.
@@ -705,12 +755,22 @@ async function renderLog() {
   const hoyAct = (seriesPorGrupo(todo, todayISO(), todayISO())[grupoAct] || 0);
   const luzSem = luzDe(semAct, objAct);
   const luzHoy = hoyAct > TOPE_SESION ? 'rojo' : hoyAct === TOPE_SESION ? 'ambar' : 'verde';
+  // Regla 6: el tope de la sesion entera, aparte del tope por musculo.
+  const sesAct = seriesSesion(todo);
+  const luzSes = sesAct > TOPE_DIA[1] ? 'rojo' : sesAct >= TOPE_DIA[0] ? 'ambar' : 'verde';
   const volChip = grupoAct === 'Otros' ? '' : `
     <div class="volchip">
       <span class="volchip__grupo">${esc(grupoAct)}</span>
       <span class="volchip__dato volchip__dato--${luzHoy}">hoy <b class="num">${hoyAct}</b><small>/${TOPE_SESION}</small></span>
       <span class="volchip__dato volchip__dato--${luzSem.clase}">semana <b class="num">${semAct}</b><small>/${objAct[0]}-${objAct[1]}</small></span>
       <span class="volchip__txt volchip__txt--${luzSem.clase}">${luzSem.txt}</span>
+    </div>
+    <div class="volchip volchip--sesion">
+      <span class="volchip__grupo">Sesión</span>
+      <span class="volchip__dato volchip__dato--${luzSes}">series <b class="num">${sesAct}</b><small>/${TOPE_DIA[0]}-${TOPE_DIA[1]}</small></span>
+      <span class="volchip__txt volchip__txt--${luzSes}">${
+        sesAct > TOPE_DIA[1] ? `${sesAct - TOPE_DIA[1]} de más, nada al final`
+        : sesAct >= TOPE_DIA[0] ? 'en el tope' : `caben ${TOPE_DIA[0] - sesAct} más`}</span>
     </div>`;
 
   // La fatiga se pregunta una sola vez al día, antes de la primera serie.
@@ -734,13 +794,38 @@ async function renderLog() {
         : `Hoy llevas <b>${fallos.length} ejercicios a fallo</b> (${fallos.map((e) => esc(e.ejercicio)).join(', ')}). La regla permite uno.`}
     </div>`;
 
+  // Limitaciones activas: codo vetado, hombro nunca a fallo.
+  const lim = limitacionDe(name);
+  const limAviso = !lim ? '' : `
+    <div class="fallos fallos--${lim.tipo === 'veto' ? 'rojo' : 'ambar'}">${lim.txt}</div>`;
+
+  // Regla 7: el mismo gesto no se repite en la misma sesion.
+  const repeAviso = !yaHechoHoy(todo, name) ? '' : `
+    <div class="fallos fallos--ambar">
+      Hoy ya has hecho <b>${esc(name)}</b>. Tu regla dice que el mismo gesto no se repite
+      en una sesión: si falta volumen, va a otro día.
+    </div>`;
+
+  // Dos maquinas con el mismo nombre: el aviso que evita comparar peras con manzanas.
+  const maq = dosMaquinas(histTodo);
+  const maqAviso = !maq ? '' : `
+    <div class="fallos fallos--ambar">
+      Este nombre tiene <b>dos máquinas</b> en tu historial: una sobre
+      <b>${String(maq.bajo).replace('.', ',')} kg</b> (${maq.nBajo} series) y otra sobre
+      <b>${String(maq.alto).replace('.', ',')} kg</b> (${maq.nAlto}). Comprueba cuál tienes
+      delante: entre las dos no hay progresión que valga.
+    </div>`;
+
   return `
     <button class="log__back" data-action="back-to-picker">‹ Cambiar ejercicio</button>
     <h1 class="log__title">${state.usedSet.has(name) ? esc(name) : 'Nuevo ejercicio'}</h1>
     <div class="groupbar groupbar--sub" id="f-gym">${gymBarHTML(state.gym, 'gym-pick')}</div>
+    ${limAviso}
     ${mesoHTML(todo)}
     ${fatigaCampo}
     ${volChip}
+    ${repeAviso}
+    ${maqAviso}
     ${card}
     ${!state.usedSet.has(name) ? `
     <div class="field">
