@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -403,6 +403,23 @@ function cuerpoHTML() {
   const l = lecturaCuerpo(lista);
   const nAuto = lista.filter((e) => e.pesoAuto).length;
 
+  // El peso llega solo desde Salud del iPhone, asi que su campo no esta a la vista.
+  // Solo aparece los dias que la cadena falla: sin el, la media de 7 dias se queda coja.
+  const pesoAMano = !(deHoy && deHoy.pesoAuto);
+
+  // La cintura no la trae nadie y el bloque se cierra al llegar a ella: hay que pedirla.
+  const ultCintura = lista.find((e) => e.cintura != null) || null;
+  const diasCintura = ultCintura
+    ? Math.round((new Date(hoy + 'T00:00:00') - new Date(ultCintura.fecha + 'T00:00:00')) / 86400000)
+    : null;
+  const avisoCintura = ultCintura == null
+    ? '<p class="cuerpo__linea cuerpo__linea--gris">Sin ninguna medida de cintura. Es la que cierra el bloque de volumen.</p>'
+    : diasCintura >= 7
+      ? `<p class="cuerpo__linea cuerpo__linea--${diasCintura >= 14 ? 'rojo' : 'ambar'}">Cintura: ${
+          num1(ultCintura.cintura)} cm hace ${diasCintura} días. Toca medirla (el bloque se cierra en ${
+          num1(OBJ_CUERPO.cinturaTope)} cm).</p>`
+      : '';
+
   let resumen = '';
   if (l.ritmo !== undefined) {
     resumen += `
@@ -448,20 +465,21 @@ function cuerpoHTML() {
           <input class="picker__search" id="f-cuerpo-fecha" type="date" value="${esc(hoy)}" max="${esc(hoy)}" />
         </div>
         <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span>${nAuto ? '<span class="field__note">llega solo</span>' : ''}</label>
-          <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1"
-            placeholder="${deHoy && deHoy.peso != null ? num1(deHoy.peso) : '—'}" />
-        </div>
-        <div class="cuerpo__campo">
           <label class="field__label" for="f-cuerpo-cintura"><span>Cintura (cm)</span></label>
           <input class="picker__search num" id="f-cuerpo-cintura" type="number" inputmode="decimal" step="0.1"
             placeholder="${deHoy && deHoy.cintura != null ? num1(deHoy.cintura) : '—'}" />
         </div>
+        ${pesoAMano ? `
+        <div class="cuerpo__campo">
+          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span><span class="field__note">no ha llegado</span></label>
+          <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1" placeholder="—" />
+        </div>` : ''}
       </div>
       <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>
+      ${avisoCintura}
       ${filas
-        ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde intervals.icu' : ''}</p>${filas}`
-        : '<p class="backup-note">La cintura, a mano los miércoles. El peso llega solo si la báscula alcanza intervals.icu; si no, apúntalo aquí. Con un dato por semana basta.</p>'}
+        ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde Salud' : ''}</p>${filas}`
+        : '<p class="backup-note">El peso llega solo desde Salud del iPhone. La cintura, a mano una vez por semana.</p>'}
     </section>`;
 }
 
