@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -385,6 +385,15 @@ function pesosDeEstado() {
   return out;
 }
 
+// La cintura va en el campo 'abdomen' de intervals.icu, en cm. Desde el 25-dic-2026
+// el atajo de Juan la escribe junto al peso, asi que ya no hay que apuntarla a mano.
+function cinturasDeEstado() {
+  const lista = (state.estado && state.estado.lista) || [];
+  const out = {};
+  lista.forEach((w) => { if (w && w.id && w.abdomen != null) out[w.id] = +w.abdomen; });
+  return out;
+}
+
 // Una sola serie de medidas. El peso que llega solo manda; el apuntado a mano
 // cubre los días que no trae (y los anteriores a la ventana que descarga).
 function serieCuerpo() {
@@ -392,6 +401,9 @@ function serieCuerpo() {
   (state.cuerpo || []).forEach((e) => { porFecha[e.fecha] = { ...e }; });
   Object.entries(pesosDeEstado()).forEach(([fecha, peso]) => {
     porFecha[fecha] = { ...(porFecha[fecha] || { fecha }), peso, pesoAuto: true };
+  });
+  Object.entries(cinturasDeEstado()).forEach(([fecha, cintura]) => {
+    porFecha[fecha] = { ...(porFecha[fecha] || { fecha }), cintura, cinturaAuto: true };
   });
   return Object.values(porFecha).sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
 }
@@ -406,6 +418,9 @@ function cuerpoHTML() {
   // El peso llega solo desde Salud del iPhone, asi que su campo no esta a la vista.
   // Solo aparece los dias que la cadena falla: sin el, la media de 7 dias se queda coja.
   const pesoAMano = !(deHoy && deHoy.pesoAuto);
+  // Igual que el peso: la cintura llega de Salud desde el 25-dic-2026. Su campo
+  // solo vuelve si hoy no ha llegado ninguna, para no perder la medida.
+  const cinturaAMano = !(deHoy && deHoy.cinturaAuto);
 
   // La cintura no la trae nadie y el bloque se cierra al llegar a ella: hay que pedirla.
   const ultCintura = lista.find((e) => e.cintura != null) || null;
@@ -448,7 +463,8 @@ function cuerpoHTML() {
         <span class="cuerpo__dato num">${e.peso != null ? num1(e.peso) + ' kg' : '—'}${
           e.pesoAuto ? '<small class="cuerpo__auto" title="Llega solo desde intervals.icu">⟳</small>' : ''}${
           dP ? `<small class="cuerpo__delta">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
-        <span class="cuerpo__dato num">${e.cintura != null ? num1(e.cintura) + ' cm' : '—'}</span>
+        <span class="cuerpo__dato num">${e.cintura != null ? num1(e.cintura) + ' cm' : '—'}${
+          e.cinturaAuto ? '<small class="cuerpo__auto" title="Llega sola desde Salud">⟳</small>' : ''}</span>
         ${e.pesoAuto && e.cintura == null
           ? '<span class="cuerpo__hueco"></span>'
           : `<button class="daygroup__del" data-action="cuerpo-del" data-fecha="${esc(e.fecha)}" aria-label="Borrar">✕</button>`}
@@ -459,23 +475,25 @@ function cuerpoHTML() {
     <section class="cuerpo">
       <p class="section-label">Peso y cintura</p>
       ${resumen}
+      ${!pesoAMano && !cinturaAMano ? '' : `
       <div class="cuerpo__form">
         <div class="cuerpo__campo">
           <label class="field__label" for="f-cuerpo-fecha"><span>Día</span></label>
           <input class="picker__search" id="f-cuerpo-fecha" type="date" value="${esc(hoy)}" max="${esc(hoy)}" />
         </div>
+        ${cinturaAMano ? `
         <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-cintura"><span>Cintura (cm)</span></label>
+          <label class="field__label" for="f-cuerpo-cintura"><span>Cintura (cm)</span><span class="field__note">no ha llegado</span></label>
           <input class="picker__search num" id="f-cuerpo-cintura" type="number" inputmode="decimal" step="0.1"
             placeholder="${deHoy && deHoy.cintura != null ? num1(deHoy.cintura) : '—'}" />
-        </div>
+        </div>` : ''}
         ${pesoAMano ? `
         <div class="cuerpo__campo">
           <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span><span class="field__note">no ha llegado</span></label>
           <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1" placeholder="—" />
         </div>` : ''}
       </div>
-      <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>
+      <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>`}
       ${avisoCintura}
       ${filas
         ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde Salud' : ''}</p>${filas}`
@@ -1779,8 +1797,11 @@ async function cargarCuerpo() {
 
 async function guardarCuerpo() {
   const fecha = (document.getElementById('f-cuerpo-fecha') || {}).value || todayISO();
-  const peso = (document.getElementById('f-cuerpo-peso') || {}).value;
-  const cintura = (document.getElementById('f-cuerpo-cintura') || {}).value;
+  // Ojo: si el campo no esta en pantalla (porque la medida llega sola), .value es
+  // undefined, no ''. Sin el || '' se colaba por las comprobaciones y se guardaba
+  // {peso: undefined}. Fallo metido en la v34 y cazado el 25-dic-2026.
+  const peso = (document.getElementById('f-cuerpo-peso') || {}).value || '';
+  const cintura = (document.getElementById('f-cuerpo-cintura') || {}).value || '';
   if (peso === '' && cintura === '') { toast('Pon el peso, la cintura o las dos'); return; }
   // Avisa de un valor que casi seguro es un error de tecleo, pero no lo impide.
   if (peso !== '' && (+peso < 30 || +peso > 250)) { toast('¿Seguro? ' + peso + ' kg'); return; }
