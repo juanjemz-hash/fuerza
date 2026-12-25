@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -408,19 +408,34 @@ function serieCuerpo() {
   return Object.values(porFecha).sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
 }
 
+// Medias por semana. El objetivo del bloque es +0,1-0,2 kg/semana, asi que la
+// fila natural es la semana: una pesada suelta se mueve mas de un kilo por agua
+// y comida, y ver diez dias seguidos es ruido, no tendencia.
+function semanasCuerpo(lista) {
+  const por = {};
+  lista.forEach((e) => {
+    const k = lunesDe(e.fecha);
+    const s = por[k] || (por[k] = { lunes: k, pesos: [], cintura: null, cinturaFecha: null });
+    if (e.peso != null) s.pesos.push(+e.peso);
+    // La cintura de la semana es la ultima que se midio esa semana.
+    if (e.cintura != null && (s.cinturaFecha === null || e.fecha > s.cinturaFecha)) {
+      s.cintura = +e.cintura; s.cinturaFecha = e.fecha;
+    }
+  });
+  return Object.values(por)
+    .map((s) => ({ ...s, n: s.pesos.length,
+      media: s.pesos.length ? s.pesos.reduce((a, b) => a + b, 0) / s.pesos.length : null }))
+    .sort((a, b) => (a.lunes < b.lunes ? 1 : -1));
+}
+
 function cuerpoHTML() {
   const lista = serieCuerpo();
   const hoy = todayISO();
-  const deHoy = lista.find((e) => e.fecha === hoy) || null;
   const l = lecturaCuerpo(lista);
   const nAuto = lista.filter((e) => e.pesoAuto).length;
 
   // El peso llega solo desde Salud del iPhone, asi que su campo no esta a la vista.
   // Solo aparece los dias que la cadena falla: sin el, la media de 7 dias se queda coja.
-  const pesoAMano = !(deHoy && deHoy.pesoAuto);
-  // Igual que el peso: la cintura llega de Salud desde el 25-dic-2026. Su campo
-  // solo vuelve si hoy no ha llegado ninguna, para no perder la medida.
-  const cinturaAMano = !(deHoy && deHoy.cinturaAuto);
 
   // La cintura no la trae nadie y el bloque se cierra al llegar a ella: hay que pedirla.
   const ultCintura = lista.find((e) => e.cintura != null) || null;
@@ -454,20 +469,21 @@ function cuerpoHTML() {
       </div>`;
   }
 
-  const filas = lista.slice(0, 10).map((e, i) => {
-    const sig = lista[i + 1];
-    const dP = (sig && e.peso != null && sig.peso != null) ? e.peso - sig.peso : null;
+  const sem = semanasCuerpo(lista).slice(0, 8);
+  const [rLo, rHi] = OBJ_CUERPO.ritmo;
+  const filas = sem.map((w, i) => {
+    const prev = sem[i + 1];
+    const dP = (prev && w.media != null && prev.media != null) ? w.media - prev.media : null;
+    const clase = dP === null ? '' : dP > rHi ? 'rojo' : dP < rLo ? 'gris' : 'verde';
+    const dom = new Date(w.lunes + 'T00:00:00'); dom.setDate(dom.getDate() + 6);
+    const rango = fmtDate(w.lunes, { day: 'numeric' }) + '–' + fmtDate(todayISO(dom), { day: 'numeric', month: 'short' });
     return `
       <div class="cuerpo__fila">
-        <span class="cuerpo__fecha">${fmtDate(e.fecha, { day: 'numeric', month: 'short' })}</span>
-        <span class="cuerpo__dato num">${e.peso != null ? num1(e.peso) + ' kg' : '—'}${
-          e.pesoAuto ? '<small class="cuerpo__auto" title="Llega solo desde intervals.icu">⟳</small>' : ''}${
-          dP ? `<small class="cuerpo__delta">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
-        <span class="cuerpo__dato num">${e.cintura != null ? num1(e.cintura) + ' cm' : '—'}${
-          e.cinturaAuto ? '<small class="cuerpo__auto" title="Llega sola desde Salud">⟳</small>' : ''}</span>
-        ${e.pesoAuto && e.cintura == null
-          ? '<span class="cuerpo__hueco"></span>'
-          : `<button class="daygroup__del" data-action="cuerpo-del" data-fecha="${esc(e.fecha)}" aria-label="Borrar">✕</button>`}
+        <span class="cuerpo__fecha">${rango}</span>
+        <span class="cuerpo__dato num">${w.media != null ? num1(w.media) + ' kg' : '—'}${
+          w.n ? `<small class="cuerpo__auto" title="${w.n} ${w.n === 1 ? 'pesada' : 'pesadas'}">${w.n}</small>` : ''}${
+          dP !== null ? `<small class="cuerpo__delta cuerpo__delta--${clase}">${dP > 0 ? '+' : ''}${num1(dP)}</small>` : ''}</span>
+        <span class="cuerpo__dato num">${w.cintura != null ? num1(w.cintura) + ' cm' : '—'}</span>
       </div>`;
   }).join('');
 
@@ -475,29 +491,11 @@ function cuerpoHTML() {
     <section class="cuerpo">
       <p class="section-label">Peso y cintura</p>
       ${resumen}
-      ${!pesoAMano && !cinturaAMano ? '' : `
-      <div class="cuerpo__form">
-        <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-fecha"><span>Día</span></label>
-          <input class="picker__search" id="f-cuerpo-fecha" type="date" value="${esc(hoy)}" max="${esc(hoy)}" />
-        </div>
-        ${cinturaAMano ? `
-        <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-cintura"><span>Cintura (cm)</span><span class="field__note">no ha llegado</span></label>
-          <input class="picker__search num" id="f-cuerpo-cintura" type="number" inputmode="decimal" step="0.1"
-            placeholder="${deHoy && deHoy.cintura != null ? num1(deHoy.cintura) : '—'}" />
-        </div>` : ''}
-        ${pesoAMano ? `
-        <div class="cuerpo__campo">
-          <label class="field__label" for="f-cuerpo-peso"><span>Peso (kg)</span><span class="field__note">no ha llegado</span></label>
-          <input class="picker__search num" id="f-cuerpo-peso" type="number" inputmode="decimal" step="0.1" placeholder="—" />
-        </div>` : ''}
-      </div>
-      <button class="btn-primary" data-action="cuerpo-save">Guardar medida</button>`}
       ${avisoCintura}
       ${filas
-        ? `<p class="section-label">Últimas medidas${nAuto ? ' · ⟳ = llega sola desde Salud' : ''}</p>${filas}`
-        : '<p class="backup-note">El peso llega solo desde Salud del iPhone. La cintura, a mano una vez por semana.</p>'}
+        ? `<p class="section-label">Media por semana${nAuto ? ' · el número pequeño son las pesadas' : ''}</p>${filas}
+           <p class="backup-note">Todo llega de Salud del iPhone: la báscula manda el peso y la cintura la apuntas allí. Aquí no se mete nada a mano.</p>`
+        : '<p class="backup-note">Todavía no ha llegado ninguna medida. El peso lo manda la báscula a Salud del iPhone, y la cintura la apuntas tú en Salud; de ahí las recoge esta pantalla.</p>'}
     </section>`;
 }
 
