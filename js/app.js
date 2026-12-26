@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -337,17 +337,35 @@ function num1f(v) { return v == null ? '—' : (+v).toFixed(1).replace('.', ',')
 
 function semanasEntre(a, b) { return (new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 604800000; }
 
-// Lectura de la cintura: es la medida que cierra el bloque de volumen, asi que
-// importan tres cosas, el valor, cuanto margen queda hasta el tope y hace cuanto
-// se midio. El peso NO se lee aqui: va por semanas, en semanasCuerpo().
+// La cintura cierra el bloque de volumen, asi que el veredicto no puede salir de
+// una medida suelta: el 26-dic-2026 Juan enseño sus 9 medidas de Salud desde
+// finales de septiembre y seis estan en 85, con dos picos (mediados de octubre y
+// 17-dic, 88) que vuelven a 85 en la medida siguiente. Un dia hinchado mueve el
+// abdomen mas que un mes de grasa, asi que manda la MEDIANA de las 3 ultimas.
+// Con menos de 3 el numero se enseña igual, pero marcado como provisional: no se
+// cierra un bloque de 16 semanas por una lectura.
+const CINTURA_N = 3;
+const CINTURA_DIAS = 35;   // 3 medidas semanales caben de sobra, con margen para una semana perdida
+
 function lecturaCintura(lista) {
-  const ult = lista.find((e) => e.cintura != null) || null;
-  if (!ult) return { cintura: null };
-  const dias = Math.round((new Date(todayISO() + 'T00:00:00') - new Date(ult.fecha + 'T00:00:00')) / 86400000);
-  const margen = +(OBJ_CUERPO.cinturaTope - ult.cintura).toFixed(1);
+  const todas = lista.filter((e) => e.cintura != null);     // ya ordenada de nueva a vieja
+  if (!todas.length) return { cintura: null, n: 0 };
+  const hoy = new Date(todayISO() + 'T00:00:00');
+  const diasDe = (f) => Math.round((hoy - new Date(f + 'T00:00:00')) / 86400000);
+  const ult = todas[0];
+  const dias = diasDe(ult.fecha);
+
+  const recientes = todas.filter((e) => diasDe(e.fecha) <= CINTURA_DIAS).slice(0, CINTURA_N);
+  const firme = recientes.length >= CINTURA_N;
+  const orden = recientes.map((e) => +e.cintura).sort((a, b) => a - b);
+  const base = firme ? orden[Math.floor(CINTURA_N / 2)] : +ult.cintura;
+  const margen = +(OBJ_CUERPO.cinturaTope - base).toFixed(1);
+
   return {
-    cintura: +ult.cintura, fecha: ult.fecha, dias, margen,
-    clase: margen <= 0 ? 'rojo' : margen <= 0.5 ? 'ambar' : 'verde',
+    cintura: base, ultima: +ult.cintura, fecha: ult.fecha, dias,
+    n: recientes.length, firme, margen,
+    // Sin tres medidas no se pinta alarma: el numero se ve, pero en gris.
+    clase: !firme ? 'gris' : margen <= 0 ? 'rojo' : margen <= 0.5 ? 'ambar' : 'verde',
     vieja: dias >= 14 ? 'rojo' : dias >= 7 ? 'ambar' : '',
   };
 }
@@ -471,19 +489,24 @@ function cuerpoHTML() {
   const piso = OBJ_CUERPO.cinturaTope - 6;
   const pct = c.cintura == null ? 0
     : Math.max(4, Math.min(100, ((c.cintura - piso) / (OBJ_CUERPO.cinturaTope - piso)) * 100));
+  const cuando = c.dias === 0 ? 'hoy' : c.dias === 1 ? 'ayer' : 'hace ' + c.dias + ' días';
+  // Si la ultima se aparta de la mediana, se enseña: que se vea el pico sin que mande.
+  const pico = c.cintura != null && Math.abs(c.ultima - c.cintura) >= 0.5;
   const cinta = `
     <div class="cinta">
       <div class="cinta__top">
         <span class="cinta__tit">Cintura</span>
         <b class="num">${c.cintura == null ? '—' : num1(c.cintura) + ' cm'}</b>
         ${c.cintura == null ? '' : `<small class="cinta__hace${c.vieja ? ' cinta__hace--' + c.vieja : ''}">${
-          c.dias === 0 ? 'hoy' : c.dias === 1 ? 'ayer' : 'hace ' + c.dias + ' días'}</small>`}
+          pico ? 'última ' + num1(c.ultima) + ' · ' + cuando : cuando}</small>`}
       </div>
       <div class="cinta__track">
         <div class="cinta__fill cinta__fill--${c.cintura == null ? 'gris' : c.clase}" style="width:${num1(pct).replace(',', '.')}%"></div>
       </div>
       <div class="cinta__pie">
-        <span>${c.cintura == null ? 'sin medir' : c.margen > 0 ? 'quedan ' + num1f(c.margen) + ' cm' : 'pasado el tope'}</span>
+        <span>${c.cintura == null ? 'sin medir'
+          : c.firme ? 'mediana de 3 · ' + (c.margen > 0 ? 'quedan ' + num1f(c.margen) + ' cm' : 'pasado el tope')
+          : c.n + ' de 3 medidas · provisional'}</span>
         <span>tope ${num1(OBJ_CUERPO.cinturaTope)}</span>
       </div>
     </div>`;
