@@ -645,3 +645,17 @@ body.has-timer .toast { bottom: calc(var(--tabbar-h) + env(safe-area-inset-botto
 .nube--on .nube__head { margin-bottom: 10px; color: var(--good); }
 details.nube[open] .nube__head { margin-bottom: 12px; }
 .nube .history__tools { margin-bottom: 0; }
+
+/* Botón para cambiar el ejercicio de una serie ya guardada (v39). Antes había
+   que escribir el nombre entero a mano, así que salía más rápido borrar la
+   serie y crearla de nuevo. */
+.exswap {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 12px 14px; border-radius: var(--r-md);
+  background: var(--ink-2); border: 1px solid var(--line);
+  color: var(--paper); font: inherit; font-size: 15px; font-weight: 600;
+  text-align: left; cursor: pointer;
+}
+.exswap:active { background: var(--ink-3); }
+.exswap__name { flex: 1; min-width: 0; }
+.exswap__cta { flex: none; font-size: 12px; font-weight: 700; color: var(--azul); }

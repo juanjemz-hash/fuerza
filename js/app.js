@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v38';
+const APP_VERSION = 'v39';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -77,6 +77,8 @@ const state = {
   estadoCargando: false,
   detailVol: 'peso',     // qué dibuja la gráfica del detalle: 'peso' o 'volumen'
   editId: null,          // id de la serie que se está editando
+  editPick: false,       // en la pantalla de editar, con el selector de ejercicio abierto
+  editDraft: null,       // lo tecleado al editar, para no perderlo al ir al selector
   renameFor: null,       // ejercicio que se está renombrando/fusionando
   renameQuery: '',       // texto escrito en la pantalla de renombrar
   draft: null,           // formulario a medio rellenar, para no perderlo al cambiar de pestaña
@@ -97,6 +99,85 @@ function esc(s) {
 // Normaliza para buscar sin distinguir mayúsculas ni tildes ("jalon" encuentra "Jalón").
 function normalizar(s) {
   return String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+// Distancia de edición acotada: cuántas letras hay que cambiar, quitar o añadir
+// para pasar de a a b. Se corta en `tope` porque más allá no nos sirve de nada.
+function distancia(a, b, tope) {
+  if (Math.abs(a.length - b.length) > tope) return tope + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const fila = [i];
+    let mejor = i;
+    for (let j = 1; j <= b.length; j++) {
+      const c = Math.min(prev[j] + 1, fila[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      fila[j] = c; if (c < mejor) mejor = c;
+    }
+    if (mejor > tope) return tope + 1;
+    prev = fila;
+  }
+  return prev[b.length];
+}
+
+// ¿Vale este nombre para lo que se está escribiendo? Devuelve una puntuación
+// (más alta, mejor) o 0 si no vale. Aguanta erratas de una letra —la ñ en vez
+// de la l, que están pegadas en el teclado— y las palabras en cualquier orden.
+function puntuaBusqueda(q, nombre) {
+  if (!q) return 1;
+  const n = normalizar(nombre);
+  if (n.includes(q)) return 1e6 - n.indexOf(q);        // lo que encaja literal, primero
+  const pal = n.split(/[^a-z0-9]+/).filter(Boolean);
+  const term = q.split(/[^a-z0-9]+/).filter(Boolean);
+  // Los aciertos valen miles y las adivinanzas unidades, así que por muchas
+  // palabras que se escriban una adivinanza nunca alcanza a un acierto.
+  let total = 0;
+  for (const t of term) {
+    let mejor = 0;
+    for (const w of pal) {
+      if (w.startsWith(t)) { mejor = Math.max(mejor, 30000); continue; }
+      if (w.includes(t)) { mejor = Math.max(mejor, 20000); continue; }
+      const tope = t.length >= 6 ? 2 : t.length >= 3 ? 1 : 0;
+      if (tope) {
+        const d = distancia(t, w.slice(0, t.length + tope), tope);
+        if (d <= tope) mejor = Math.max(mejor, 15 - d * 4);
+      }
+    }
+    if (!mejor) return 0;      // una palabra que no encaja en nada descarta el nombre
+    total += mejor;
+  }
+  return total;
+}
+
+// A partir de aquí es un acierto; por debajo, una adivinanza.
+const UMBRAL_ACIERTO = 1000;
+
+// Ordena una lista de nombres por lo bien que encajan con la búsqueda.
+function filtraPorBusqueda(lista, q, desempate) {
+  if (!q) return lista;
+  const res = lista
+    .map((nom) => [nom, puntuaBusqueda(q, nom)])
+    .filter((x) => x[1] > 0)
+    .sort((a, b) => b[1] - a[1] || (desempate ? desempate(b[0]) - desempate(a[0]) : 0));
+  // Si hay aciertos de verdad, las adivinanzas sobran: solo estorban.
+  const hayAciertos = res.length && res[0][1] >= UMBRAL_ACIERTO;
+  return (hayAciertos ? res.filter((x) => x[1] >= UMBRAL_ACIERTO) : res).map((x) => x[0]);
+}
+
+// Un nombre con barra quiere decir "no apunté cuál de los dos", y deja series
+// del histórico sin saber qué fueron. Un signo suelto al final es un dedazo.
+function problemaNombre(nom) {
+  const t = String(nom || '').trim();
+  if (!t) return 'Ponle nombre al ejercicio';
+  if (t.includes('/')) return 'Sin barras: elige uno de los dos o escribe el aparato concreto';
+  if (/[-–—·,;:]$/.test(t)) return 'El nombre acaba en un signo suelto';
+  return null;
+}
+
+// Si ya existe el mismo nombre escrito de otra forma (tildes, mayúsculas),
+// se reutiliza en vez de crear un duplicado.
+function nombreExistente(nom) {
+  const q = normalizar(String(nom || '').trim());
+  return (state.exerciseList || []).find((x) => normalizar(x) === q) || null;
 }
 
 function todayISO(d = new Date()) {
@@ -196,6 +277,65 @@ const MESOCICLO = {
 
 const PRIORITARIOS = ['Pecho', 'Hombro', 'Bíceps', 'Tríceps'];
 const TOPE_SESION = 10;   // series directas por músculo en una sesión
+// ---- Limpieza del catálogo (v39, 28-dic-2026) ----
+// Auditoría de los 88 nombres: había el mismo ejercicio escrito de cinco formas,
+// tildes a medias, erratas y nombres con barra que quieren decir "no apunté cuál".
+// Solo entran aquí las fusiones donde el nombre que se absorbe es claramente el
+// mismo movimiento Y lleva tiempo sin usarse, que es lo que pidió Juan.
+// Lo dudoso se queda fuera a propósito: ver el resumen de esa fecha.
+const FUSIONES = [
+  // mismo ejercicio, nombre viejo que ya no usa
+  ['Extendsion 1 pierna', 'Leg extension 1 pierna'],              // errata, 3 series, sep
+  ['Extension 1 pierna', 'Leg extension 1 pierna'],               // 1 serie, abril
+  ['Extensión de pierna', 'Leg extension 2 piernas'],             // 1 serie, abril
+  ['Prensa de pierna', 'Leg press'],                              // 1 serie, abril
+  ['Pull down unilateral máquina polea', 'Jalón polea'],          // 1 serie, agosto
+  ['Press banca barra inclinado', 'Press inclinado barra'],       // 1 serie, 3-dic
+  ['Press una mano mancuerna (inclinado)', 'Press inclinado mancuernas'],
+  ['Press una mano máquina', 'Press pecho unilateral máquina'],
+  ['Press hombro unilateral máquina', 'Press hombro unilateral discos'],
+  ['Extension tríceps mancuerna sentado', 'Extensión tríceps mancuerna'],
+  ['Curl biceps mancuerna banco inclinado', 'Curl bíceps mancuernas'],
+  ['Elevación lateral a una mano disco de pie', 'Elevación lateral una mano'],
+  // solo tildes y erratas: se renombra, no se fusiona con nada
+  ['Extension triceps cuerda', 'Extensión tríceps cuerda'],
+  ['Extension triceps máquina', 'Extensión tríceps máquina'],
+  ['Extension gemelos maquina', 'Extensión gemelos máquina'],
+  ['Curl biceps barra Z', 'Curl bíceps barra Z'],
+  ['Curl biceps cuerda', 'Curl bíceps cuerda'],
+  ['Curl biceps polea', 'Curl bíceps polea'],
+  ['Elevacion lateral maquina', 'Elevación lateral máquina'],
+  ['Curl bíceps barra -', 'Curl bíceps barra'],                   // guion suelto del 26-dic
+  // fuera las barras, que escondían qué aparato fue
+  ['Press máquina discos / 1 mano', 'Press máquina discos 1 mano'],
+  ['Superset bíceps/trícpes mancuernas', 'Superset bíceps-tríceps mancuernas'],
+  ['Superset bíceps/tríceps cuerda', 'Superset bíceps-tríceps cuerda'],
+  // Estos tres mezclan dos aparatos de verdad (el press inclinado va de 25 a 70
+  // kg), así que NO se fusionan con nada: se renombran al estilo que ya usaba
+  // Juan en "Remo sin especificar", y con el botón nuevo de editar puede ir
+  // resolviéndolos serie a serie cuando le apetezca.
+  ['Press inclinado rack/máquina', 'Press inclinado sin especificar'],
+  ['Press hombro barra/máquina', 'Press hombro sin especificar'],
+  ['Leg curl sentado/tumbado', 'Leg curl sin especificar'],
+  ['Shoulder press máquina prono', 'Press hombro máquina prono'],
+  // D.Y. es Dorian Yates: es el remo Hammer, no un jalón. Son dos aparatos
+  // distintos, así que se aclaran los nombres pero NO se fusionan entre sí.
+  ['Iso-lateral D.Y', 'Remo Hammer D.Y.'],
+  ['Iso lateral front lat / 1 mano', 'Jalón Hammer front lat 1 mano'],
+];
+
+// Grupos que estaban mal y descuadraban el volumen semanal.
+const GRUPOS_FIJOS = {
+  'Press tumbado (discos)': 'Pecho',          // estaba en Cuádriceps
+  'Press banca barra': 'Pecho',               // 1 serie suelta en Hombro
+  'Press plano mancuernas': 'Pecho',          // 1 en Pecho, 1 en Hombro
+  'Pec fly máquina': 'Pecho',                 // 6 en Hombro, 5 en Pecho
+  'Aperturas polea': 'Pecho',                 // 1 en Espalda
+  'Elevación lateral': 'Hombro',              // 1 serie en Bíceps
+  'Rear delt máquina': 'Hombro',              // estaba partido 10 Espalda / 7 Hombro
+  'Extensión tríceps mancuerna': 'Tríceps',
+};
+
 const TOPE_DIA = [18, 20]; // regla 6: series de la sesión entera. Nada de añadidos al final
 
 function objetivoDe(grupo) { return PRIORITARIOS.includes(grupo) ? [14, 18] : [8, 12]; }
@@ -678,9 +818,8 @@ function buildChips(query, group) {
   const q = normalizar((query || '').trim());
   let list = state.exerciseList;
   if (group) list = list.filter((n) => grupoDe(n) === group);
-  if (q) list = list.filter((n) => normalizar(n).includes(q));
-
   const uso = (n) => state.usoCount[n] || 0;
+  if (q) list = filtraPorBusqueda(list, q, uso);
   const chip = (n) =>
     `<button class="chip" data-action="pick-exercise" data-ex="${esc(n)}">${esc(n)}` +
     (state.usedSet.has(n) ? '<span class="chip__recent">✓</span>' : '') +
@@ -688,8 +827,8 @@ function buildChips(query, group) {
 
   let html = '';
   if (q) {
-    // buscando: primero los que más usas
-    html = [...list].sort((a, b) => uso(b) - uso(a)).slice(0, 60).map(chip).join('');
+    // ya viene ordenado por lo bien que encaja, y a igualdad por uso
+    html = list.slice(0, 60).map(chip).join('');
   } else {
     const top = [...list].sort((a, b) => uso(b) - uso(a)).filter((n) => uso(n) > 0).slice(0, 6);
     const rest = list.filter((n) => !top.includes(n));
@@ -940,7 +1079,7 @@ function buildHistList(all) {
   if (state.histExercise) entries = entries.filter((e) => e.ejercicio === state.histExercise);
   else if (state.histGroup) entries = entries.filter((e) => grupoDe(e.ejercicio) === state.histGroup);
   const q = normalizar(state.histSearch.trim());
-  if (q) entries = entries.filter((e) => normalizar(e.ejercicio).includes(q));
+  if (q) entries = entries.filter((e) => puntuaBusqueda(q, e.ejercicio) > 0);
 
   if (!entries.length) {
     return `<div class="empty"><div class="empty__icon">▤</div><p class="empty__text">No hay series con este filtro.</p></div>`;
@@ -1214,6 +1353,17 @@ async function renderEdit(id) {
   const entry = await DB.get(id);
   if (!entry) { state.editId = null; return renderDetail(state.detail); }
 
+  // Al ir al selector y volver, lo tecleado no se pierde: se guarda aquí.
+  const b = (state.editDraft && state.editDraft.id === id) ? state.editDraft : null;
+  const nombre = b && b.ejercicio != null ? b.ejercicio : entry.ejercicio;
+  const grupo = b && b.grupo != null ? b.grupo : (entry.grupo || grupoDe(nombre));
+  const v = (campo, porDefecto) => (b && b[campo] !== undefined ? b[campo] : porDefecto);
+  const sets = v('sets', entry.sets) || [];
+  const peso = v('peso', entry.peso);
+  const rir = v('rir', entry.rir);
+  const molestias = v('molestias', entry.molestias);
+  const nota = v('nota', entry.nota);
+
   return `
     <button class="log__back" data-action="cancel-edit">‹ Cancelar</button>
     <h1 class="log__title">Editar serie</h1>
@@ -1221,12 +1371,14 @@ async function renderEdit(id) {
 
     <div class="field">
       <div class="field__label"><span>Ejercicio</span><span class="field__note">solo esta serie</span></div>
-      <input class="picker__search" id="f-nombre" type="text" value="${esc(entry.ejercicio)}" placeholder="Nombre del ejercicio" autocomplete="off" />
+      <button class="exswap" data-action="edit-pick-open">
+        <span class="exswap__name">${esc(nombre)}</span><span class="exswap__cta">Cambiar ✎</span>
+      </button>
     </div>
 
     <div class="field">
       <div class="field__label"><span>Grupo muscular</span></div>
-      <div class="groupbar" id="f-grupo">${groupPickerHTML(entry.grupo || grupoDe(entry.ejercicio))}</div>
+      <div class="groupbar" id="f-grupo">${groupPickerHTML(grupo)}</div>
     </div>
 
     <div class="field">
@@ -1234,7 +1386,7 @@ async function renderEdit(id) {
       <div class="weight">
         <button class="weight__step" data-action="weight-step" data-delta="-2.5" aria-label="Bajar 2,5 kg">−</button>
         <input class="weight__input num" id="f-peso" type="number" inputmode="decimal" step="2.5"
-          value="${+entry.peso > 0 ? (+entry.peso) : ''}" placeholder="–" aria-label="Peso en kg (vacío = peso corporal)" />
+          value="${+peso > 0 ? (+peso) : ''}" placeholder="–" aria-label="Peso en kg (vacío = peso corporal)" />
         <button class="weight__step" data-action="weight-step" data-delta="2.5" aria-label="Subir 2,5 kg">+</button>
       </div>
     </div>
@@ -1242,25 +1394,25 @@ async function renderEdit(id) {
     <div class="field">
       <div class="field__label"><span>Series — repeticiones</span></div>
       <div class="sets">${setCellsHTML(
-        (i) => (entry.sets && entry.sets[i] != null ? `value="${entry.sets[i]}"` : ''),
+        (i) => (sets[i] != null ? `value="${sets[i]}"` : ''),
         () => 'placeholder="–"'
       )}</div>
     </div>
 
     <div class="field">
       <div class="field__label"><span>RIR</span><span class="field__note">objetivo 1–2</span></div>
-      <div class="rir" id="f-rir">${rirHTML(entry.rir != null ? entry.rir : null)}</div>
+      <div class="rir" id="f-rir">${rirHTML(rir != null ? rir : null)}</div>
       <p class="rir__legend">0 fallo · 1–2 productivo · 3 ligero · 4+ demasiado ligero</p>
     </div>
 
     <div class="field">
       <div class="field__label"><span>Molestias</span><span class="field__note">opcional</span></div>
-      <textarea class="textfield" id="f-molestias" rows="1" placeholder="p. ej. antebrazo / codo">${esc(entry.molestias)}</textarea>
+      <textarea class="textfield" id="f-molestias" rows="1" placeholder="p. ej. antebrazo o codo">${esc(molestias)}</textarea>
     </div>
 
     <div class="field">
       <div class="field__label"><span>Nota</span><span class="field__note">opcional</span></div>
-      <textarea class="textfield" id="f-nota" rows="1" placeholder="técnica, tempo, sensaciones…">${esc(entry.nota)}</textarea>
+      <textarea class="textfield" id="f-nota" rows="1" placeholder="técnica, tempo, sensaciones…">${esc(nota)}</textarea>
     </div>
 
     <button class="btn-primary" data-action="save-edit" data-id="${esc(entry.id)}">Guardar cambios</button>
@@ -1268,11 +1420,26 @@ async function renderEdit(id) {
   `;
 }
 
+// El mismo selector de la pantalla de registrar, pero para cambiar el ejercicio
+// de una serie ya guardada. Era lo único que faltaba para no tener que borrarla
+// y volver a crearla. Pedido por Juan el 28-dic-2026.
+async function renderEditPicker() {
+  await ensureExerciseList();
+  return `
+    <button class="log__back" data-action="edit-pick-cancel">‹ Volver</button>
+    <h1 class="log__title">Cambiar ejercicio</h1>
+    <input class="picker__search" type="text" inputmode="search"
+      placeholder="Buscar o añadir ejercicio…" autocomplete="off" />
+    <div class="groupbar" id="pick-groupbar">${buildGroupBar(state.selectedGroup)}</div>
+    <div class="chips">${buildChips('', state.selectedGroup)}</div>`;
+}
+
 async function render() {
   if (typeof Nube !== 'undefined') Nube.programar(); // sube a GitHub solo si algo cambió
   const view = document.getElementById('view');
   if (state.tab === 'log') view.innerHTML = await renderLog();
   else if (state.tab === 'estado') view.innerHTML = renderEstado();
+  else if (state.editId && state.editPick) view.innerHTML = await renderEditPicker();
   else if (state.editId) view.innerHTML = await renderEdit(state.editId);
   else if (state.renameFor) view.innerHTML = renderRename();
   else view.innerHTML = state.detail ? await renderDetail(state.detail) : await renderHistory();
@@ -1483,7 +1650,8 @@ async function saveSet() {
   const grupoEl = document.querySelector('#f-grupo .groupchip.is-active');
   const grupo = grupoEl ? grupoEl.dataset.group : grupoDe(name);
 
-  if (!name) { toast('Ponle nombre al ejercicio'); return; }
+  const malNombre = problemaNombre(name);
+  if (malNombre) { toast(malNombre); return; }
   if (!state.gym) { toast('Marca primero el gimnasio'); return; }
   // La fatiga se guarda una sola vez al día, con el primer ejercicio.
   const guardaFatiga = state.fatiga != null && fatigaHoy(await DB.getAll()) == null;
@@ -1528,6 +1696,7 @@ function handleClick(e) {
 
   switch (action) {
     case 'pick-exercise':
+      if (state.editPick) { elegirEnEdicion(el.dataset.ex); break; }
       clearDraft();
       state.selectedExercise = el.dataset.ex;
       render();
@@ -1536,9 +1705,30 @@ function handleClick(e) {
     case 'add-exercise': {
       const input = document.querySelector('.picker__search');
       const val = (input && input.value.trim()) || '';
-      if (val) { clearDraft(); state.selectedExercise = val; render(); }
+      if (!val) break;
+      const mal = problemaNombre(val);
+      if (mal) { toast(mal); break; }
+      // Si ya existe escrito de otra forma, se usa el que hay: un duplicado por
+      // una tilde ensucia la lista y parte el histórico en dos.
+      const yaHay = nombreExistente(val);
+      const nom = yaHay || val;
+      if (yaHay && yaHay !== val) toast(`Ya lo tienes como "${yaHay}"`);
+      if (state.editPick) { elegirEnEdicion(nom); break; }
+      clearDraft(); state.selectedExercise = nom; render();
       break;
     }
+
+    case 'edit-pick-open':
+      guardarBorradorEdicion();
+      state.editPick = true;
+      state.selectedGroup = null;
+      render();
+      break;
+
+    case 'edit-pick-cancel':
+      state.editPick = false;
+      render();
+      break;
 
     case 'pick-group': {
       const g = el.dataset.group || null;
@@ -1703,6 +1893,7 @@ function handleClick(e) {
       break;
 
     case 'cancel-edit':
+      state.editDraft = null; state.editPick = false;
       state.editId = null;
       render();
       break;
@@ -1782,16 +1973,42 @@ function handleClick(e) {
   }
 }
 
+// Guarda lo tecleado en la pantalla de editar antes de irnos al selector.
+function guardarBorradorEdicion() {
+  if (!document.getElementById('f-peso')) return;
+  const prev = state.editDraft && state.editDraft.id === state.editId ? state.editDraft : {};
+  const grupoEl = document.querySelector('#f-grupo .groupchip.is-active');
+  const nomEl = document.querySelector('.exswap__name');
+  state.editDraft = {
+    ...prev, id: state.editId, ...readForm(),
+    ejercicio: nomEl ? nomEl.textContent : prev.ejercicio,
+    grupo: grupoEl ? grupoEl.dataset.group : prev.grupo,
+  };
+}
+
+// Vuelve del selector con el ejercicio elegido. El grupo va detrás del nombre:
+// cambiarlo a mano y olvidarse del grupo descuadraba el volumen semanal.
+function elegirEnEdicion(nombre) {
+  const g = grupoDe(nombre);
+  state.editDraft = {
+    ...(state.editDraft || {}), id: state.editId,
+    ejercicio: nombre, grupo: g !== 'Otros' ? g : (state.editDraft && state.editDraft.grupo) || 'Otros',
+  };
+  state.editPick = false;
+  render();
+}
+
 async function saveEdit(id) {
   const entry = await DB.get(id);
   if (!entry) { state.editId = null; return render(); }
   const { peso, sets, rir, molestias, nota } = readForm();
-  const nombreEl = document.getElementById('f-nombre');
+  const b = state.editDraft && state.editDraft.id === id ? state.editDraft : null;
   const grupoEl = document.querySelector('#f-grupo .groupchip.is-active');
-  const ejercicio = nombreEl ? nombreEl.value.trim() : entry.ejercicio;
-  const grupo = grupoEl ? grupoEl.dataset.group : entry.grupo;
+  const ejercicio = (b && b.ejercicio != null ? b.ejercicio : entry.ejercicio).trim();
+  const grupo = grupoEl ? grupoEl.dataset.group : (b && b.grupo) || entry.grupo;
 
-  if (!ejercicio) { toast('Ponle nombre al ejercicio'); return; }
+  const mal = problemaNombre(ejercicio);
+  if (mal) { toast(mal); return; }
   if (sets.every((s) => s === null)) {
     toast('Añade al menos la serie 1');
     return;
@@ -1803,7 +2020,7 @@ async function saveEdit(id) {
   try {
     await DB.put(updated);
     toast('Cambios guardados ✓');
-    state.editId = null;
+    state.editId = null; state.editDraft = null; state.editPick = false;
     await ensureExerciseList();
     await render();
   } catch (err) {
@@ -1922,7 +2139,7 @@ function buildRenameList() {
   const escrito = state.renameQuery.trim();
   const q = (escrito === state.renameFor) ? '' : normalizar(escrito);
   let list = d.otros;
-  if (q) list = list.filter((n) => normalizar(n).includes(q));
+  if (q) list = filtraPorBusqueda(list, q, (nom) => d.uso[nom] || 0);
   else list = list.slice(0, 12);
 
   if (!list.length) {
@@ -2286,7 +2503,8 @@ function init() {
     try {
       const renombrados = await DB.renombrarGyms(RENOMBRAR_GYM);
       const reagrupados = await DB.migrarGrupos(REAGRUPAR);
-      if (!renombrados && !reagrupados) return;
+      const limpieza = await DB.limpiarCatalogo(FUSIONES, GRUPOS_FIJOS);
+      if (!renombrados && !reagrupados && !limpieza.total) return;
       if (renombrados) state.gym = RENOMBRAR_GYM[state.gym] || state.gym;
       persistGym();
       await ensureExerciseList();
@@ -2294,6 +2512,9 @@ function init() {
       const partes = [];
       if (renombrados) partes.push(`${renombrados} series con el gimnasio renombrado`);
       if (reagrupados) partes.push(`${reagrupados} series reagrupadas`);
+      if (limpieza.renombradas) partes.push(`${limpieza.renombradas} renombradas`);
+      if (limpieza.fusionadas) partes.push(`${limpieza.fusionadas} fusionadas`);
+      if (limpieza.reagrupadas) partes.push(`${limpieza.reagrupadas} con el grupo corregido`);
       toast(partes.join(' · ') + ' ✓');
     } catch (err) {
       console.warn('No se pudieron aplicar las correcciones:', err);

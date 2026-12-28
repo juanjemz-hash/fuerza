@@ -183,6 +183,51 @@ const DB = (() => {
     return { count: toUpdate.length, merged: !!target };
   }
 
+  // Limpieza del catálogo en una pasada: renombra o fusiona nombres y corrige
+  // grupos mal puestos. Solo escribe lo que de verdad cambia, así que se puede
+  // dejar corriendo en cada arranque sin reescribir la base ni disparar la nube.
+  async function limpiarCatalogo(fusiones, grupos) {
+    const all = await getAll();
+    const porNombre = {};
+    all.forEach((e) => { (porNombre[e.ejercicio] = porNombre[e.ejercicio] || []).push(e); });
+
+    const cambios = new Map();   // id -> registro ya modificado
+    const toca = (e) => cambios.get(e.id) || { ...e };
+    let renombradas = 0, fusionadas = 0;
+
+    (fusiones || []).forEach(([origen, destino]) => {
+      const lista = porNombre[origen];
+      if (!lista || !lista.length || origen === destino) return;
+      const existia = !!(porNombre[destino] && porNombre[destino].length);
+      // Al fusionar, las series absorbidas se quedan con el grupo del destino.
+      const grupoDestino = existia ? porNombre[destino][0].grupo : null;
+      lista.forEach((e) => {
+        const r = toca(e);
+        r.ejercicio = destino;
+        if (grupoDestino) r.grupo = grupoDestino;
+        cambios.set(e.id, r);
+      });
+      porNombre[destino] = (porNombre[destino] || []).concat(lista);
+      delete porNombre[origen];
+      if (existia) fusionadas += lista.length; else renombradas += lista.length;
+    });
+
+    let reagrupadas = 0;
+    Object.entries(grupos || {}).forEach(([nombre, grupo]) => {
+      (porNombre[nombre] || []).forEach((e) => {
+        const r = toca(e);
+        if (r.grupo === grupo) return;
+        r.grupo = grupo;
+        cambios.set(e.id, r);
+        reagrupadas++;
+      });
+    });
+
+    if (!cambios.size) return { renombradas: 0, fusionadas: 0, reagrupadas: 0, total: 0 };
+    await bulkPut([...cambios.values()]);
+    return { renombradas, fusionadas, reagrupadas, total: cambios.size };
+  }
+
   // Cambia el grupo muscular de un ejercicio en todas sus series.
   async function regroupExercise(name, grupo) {
     const all = await getAll();
@@ -328,7 +373,7 @@ const DB = (() => {
     put, getAll, get, remove,
     usedExercises, lastFor, historyFor,
     renameExercise, deleteExercise, regroupExercise, deleteDay,
-    setDayGym, migrarGrupos, renombrarGyms,
+    setDayGym, migrarGrupos, renombrarGyms, limpiarCatalogo,
     cuerpoPut, cuerpoGet, cuerpoAll, cuerpoRemove, exportCuerpo,
     exportJSON, exportCSV, importJSON,
   };
