@@ -248,6 +248,16 @@ const DB = (() => {
     return toUpdate.length;
   }
 
+  // Pasa las series de un día de un gimnasio a otro, sin tocar las de otros
+  // gimnasios ese mismo día. Devuelve cuántas cambió (0 si ya estaba hecho).
+  async function moverDiaGym(fecha, de, a) {
+    const all = await getAll();
+    const toUpdate = all.filter((e) => e.fecha === fecha && e.gym === de).map((e) => ({ ...e, gym: a }));
+    if (!toUpdate.length) return 0;
+    await bulkPut(toUpdate);
+    return toUpdate.length;
+  }
+
   /* ---------------- medidas corporales (peso y cintura) ---------------- */
 
   // Guarda o corrige las medidas de un día. Los campos vacíos se quitan, para
@@ -373,7 +383,7 @@ const DB = (() => {
     put, getAll, get, remove,
     usedExercises, lastFor, historyFor,
     renameExercise, deleteExercise, regroupExercise, deleteDay,
-    setDayGym, migrarGrupos, renombrarGyms, limpiarCatalogo,
+    setDayGym, migrarGrupos, renombrarGyms, moverDiaGym, limpiarCatalogo,
     cuerpoPut, cuerpoGet, cuerpoAll, cuerpoRemove, exportCuerpo,
     exportJSON, exportCSV, importJSON,
   };

@@ -3,18 +3,27 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v39';
+const APP_VERSION = 'v40';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
-const GIMNASIOS = ['Torre Picasso', 'Madrid Río', 'Sol', 'Embajadores', 'Córdoba'];
+const GIMNASIOS = ['Torre Picasso', 'Madrid Río', 'Sol', 'Embajadores', 'Córdoba Gran Capitán', 'Córdoba El Tablero'];
 
 // Nombres antiguos -> nuevos. Se corrigen una vez, al arrancar, para que los días
 // ya etiquetados no se queden fuera de la lista.
 const RENOMBRAR_GYM = {
   'Curro': 'Torre Picasso',
   'VivaGym': 'Embajadores',
+  // v40 (29-dic-2026): en Córdoba hay dos gimnasios. El "Córdoba" de antes era Gran Capitán.
+  'Córdoba': 'Córdoba Gran Capitán',
 };
+
+// Días concretos que se apuntaron en el gimnasio equivocado. Se corrigen una vez,
+// al arrancar, y solo las series de ese día que sigan en el gimnasio de origen.
+const MOVER_DIA_GYM = [
+  // 29-dic-2026: Pierna A fue en El Tablero, el gimnasio nuevo; se apuntó como "Córdoba".
+  { fecha: '2026-12-29', de: 'Córdoba Gran Capitán', a: 'Córdoba El Tablero' },
+];
 
 // Ejercicios que quedaron en "Otros" y sí tienen grupo claro. Se corrige una vez,
 // al arrancar, sobre las series que estén en "Otros" o sin grupo.
@@ -2501,7 +2510,12 @@ function init() {
   // quedaron en "Otros" teniendo un grupo claro.
   (async () => {
     try {
-      const renombrados = await DB.renombrarGyms(RENOMBRAR_GYM);
+      let renombrados = await DB.renombrarGyms(RENOMBRAR_GYM);
+      for (const m of MOVER_DIA_GYM) {
+        const n = await DB.moverDiaGym(m.fecha, m.de, m.a);
+        renombrados += n;
+        if (n && m.fecha === todayISO() && (RENOMBRAR_GYM[state.gym] || state.gym) === m.de) state.gym = m.a;
+      }
       const reagrupados = await DB.migrarGrupos(REAGRUPAR);
       const limpieza = await DB.limpiarCatalogo(FUSIONES, GRUPOS_FIJOS);
       if (!renombrados && !reagrupados && !limpieza.total) return;
