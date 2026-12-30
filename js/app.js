@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------ */
 
 // Versión visible de la app (sube junto con la caché del service worker).
-const APP_VERSION = 'v40';
+const APP_VERSION = 'v41';
 
 // Gimnasios. Las máquinas con la misma etiqueta NO son comparables entre sitios,
 // así que cada serie guarda dónde se hizo y las comparaciones se filtran por gimnasio.
@@ -385,25 +385,6 @@ function seriesSesion(all, fecha = todayISO()) {
 // Regla 7: el mismo gesto no se repite en una sesion; el volumen se reparte entre dias.
 function yaHechoHoy(all, nombre, fecha = todayISO()) {
   return all.some((e) => e.fecha === fecha && e.ejercicio === nombre);
-}
-
-// LIMITACIONES ACTIVAS del proyecto.
-// CODO DERECHO: alta medica, confirmada por Juan el 25-dic-2026. El veto de
-// curl con barra recta o Z, supinacion/pronacion cargada y antebrazo directo
-// queda LEVANTADO. Se deja el patron escrito y desactivado por si hubiera que
-// volver a ponerlo: basta con devolverlo a la lista de abajo.
-// const VETO_CODO = /^(?!.*\bleg\b)(?=.*(curl|antebraz|muñec))(?=.*(barra\s*z|barra\s*recta|barra\b)).*/i;
-//
-// HOMBRO: alta medica con indicacion de ir con cabeza, asi que esta sigue.
-const SIN_FALLO_HOMBRO = /press\s+hombro|press\s+militar|overhead/i;
-
-// 'veto' = prohibido hasta el alta medica. 'cuidado' = permitido pero nunca a fallo.
-function limitacionDe(nombre) {
-  const n = nombre || '';
-  if (SIN_FALLO_HOMBRO.test(n)) {
-    return { tipo: 'cuidado', txt: 'Press por encima de la cabeza: <b>nunca a fallo</b>. Deja siempre una repetición dentro.' };
-  }
-  return null;
 }
 
 // Dos maquinas con el mismo nombre. Busca el hueco mas grande entre las cargas
@@ -1000,11 +981,6 @@ async function renderLog() {
         : `Hoy llevas <b>${fallos.length} ejercicios a fallo</b> (${fallos.map((e) => esc(e.ejercicio)).join(', ')}). La regla permite uno.`}
     </div>`;
 
-  // Limitaciones activas: codo vetado, hombro nunca a fallo.
-  const lim = limitacionDe(name);
-  const limAviso = !lim ? '' : `
-    <div class="fallos fallos--${lim.tipo === 'veto' ? 'rojo' : 'ambar'}">${lim.txt}</div>`;
-
   // Regla 7: el mismo gesto no se repite en la misma sesion.
   const repeAviso = !yaHechoHoy(todo, name) ? '' : `
     <div class="fallos fallos--ambar">
@@ -1026,7 +1002,6 @@ async function renderLog() {
     <button class="log__back" data-action="back-to-picker">‹ Cambiar ejercicio</button>
     <h1 class="log__title">${state.usedSet.has(name) ? esc(name) : 'Nuevo ejercicio'}</h1>
     <div class="groupbar groupbar--sub" id="f-gym">${gymBarHTML(state.gym, 'gym-pick')}</div>
-    ${limAviso}
     ${mesoHTML(todo)}
     ${fatigaCampo}
     ${volChip}
